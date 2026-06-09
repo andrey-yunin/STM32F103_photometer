@@ -1,0 +1,268 @@
+# DDS-240 Photometer Executor
+
+![MCU](https://img.shields.io/badge/MCU-STM32F103C8T6-03234B)
+![RTOS](https://img.shields.io/badge/RTOS-FreeRTOS%20CMSIS--V2-0B6E4F)
+![CAN](https://img.shields.io/badge/CAN-1%20Mbit%2Fs-2E6FBB)
+![Stage](https://img.shields.io/badge/Stage%201%20CAN%20service-PASS-1F8B4C)
+
+Firmware for the **Photometer Executor** board in the DDS-240 analyzer ecosystem.
+The board is an STM32F103-based low-level executor responsible for optical
+measurement commands received from the DDS-240 Conductor over CAN.
+
+The current firmware milestone validates the common executor layer:
+CAN transport, dispatcher policy, service commands, persistent NodeID handling
+and the first photometer command routing stub.
+
+## Current Status
+
+| Area | Status |
+| --- | --- |
+| STM32CubeIDE project | Builds locally |
+| FreeRTOS task baseline | Implemented |
+| CAN transport | Bench validated |
+| Service commands `F001..F007` | Bench validated |
+| Runtime NodeID provisioning | Bench validated |
+| Photometer domain commands | Routing stub only |
+| SPI/ADC/MCP drivers | Planned |
+| ADS8688 bench validation | Blocked until ADC hardware is available |
+
+Latest local Debug build size:
+
+```text
+text=32776, data=16, bss=13528
+```
+
+## Hardware Baseline
+
+Target MCU:
+
+- `STM32F103C8T6`
+- `SYSCLK = 64 MHz`
+- FreeRTOS CMSIS-V2
+- bxCAN at `1 Mbit/s`
+- SPI1 at `4 Mbit/s` bring-up speed
+
+Photometer hardware model:
+
+- 8 wavelength channels:
+  `340`, `405`, `450`, `510`, `546`, `578`, `630`, `670 nm`
+- external 8-channel ADC: `ADS8688` / compatible 8688-family device
+- 8 digital potentiometers: `MCP41100` / MCP41xxx family
+- per-channel analog cascade:
+  `photodiode -> MAX4238AUT -> CBM8606 + MCP feedback gain -> ADS8688`
+
+SPI topology:
+
+| Signal | STM32 pin | Function |
+| --- | --- | --- |
+| `SPI1_SCK` | `PA5` | SPI clock |
+| `SPI1_MISO` | `PA6` | SPI MISO |
+| `SPI1_MOSI` | `PA7` | SPI MOSI |
+| `CS_1..CS_8` | `PB0..PB7` | MCP gain channels |
+| `CS_9` | `PB8` | external ADC |
+| `ADC_RST` | `PA0` | external ADC reset |
+| `STB` | `PA1` | CAN transceiver standby |
+| `LED_CAN` | `PA2` | CAN activity/status |
+| `LED_WORK` | `PA3` | system activity/status |
+
+All SPI chip-select lines are active-low and must idle high.
+
+## Firmware Architecture
+
+Main application layers:
+
+```text
+Core/
+  STM32Cube HAL startup, interrupts, generated RTOS object creation
+
+App/inc, App/src
+  common executor config, queues, flash config, CAN protocol helpers
+
+App/src/tasks
+  task_can_handler    bxCAN RX/TX transport owner
+  task_dispatcher     service/domain routing and ACK/NACK policy
+  task_photometer     photometer domain task, currently a safe stub
+  task_watchdog       supervisor placeholder
+
+App_users
+  SocketCAN bench scripts
+```
+
+RTOS objects:
+
+- tasks:
+  `task_can_handle`, `task_dispatcher`, `task_photometer`, `task_watchdog`
+- queues:
+  `can_rx_queue`, `can_tx_queue`, `dispatcher_queue`, `photometer_queue`
+- mutexes:
+  `config_mutex`, `spi_mutex`
+
+## CAN Executor Contract
+
+DDS-240 executor CAN profile:
+
+- 29-bit Extended ID only
+- strict `DLC = 8`
+- Conductor address: `0x10`
+- Photometer default NodeID: `0x50`
+- Photometer device type: `0x04`
+
+Common service commands currently implemented:
+
+| Command | Code | Status |
+| --- | --- | --- |
+| `GET_DEVICE_INFO` | `0xF001` | implemented, bench validated |
+| `REBOOT` | `0xF002` | implemented, bench validated |
+| `FLASH_COMMIT` | `0xF003` | implemented, bench validated |
+| `GET_UID` | `0xF004` | implemented, bench validated |
+| `SET_NODE_ID` | `0xF005` | implemented, bench validated |
+| `FACTORY_RESET` | `0xF006` | implemented, bench validated |
+| `GET_STATUS` | `0xF007` | implemented, bench validated |
+
+Photometer low-level commands reserved for the domain layer:
+
+| Command | Code | Current behavior |
+| --- | --- | --- |
+| `PHOTOMETER_SCAN` | `0x0401` | routed to domain stub, terminal `NACK` |
+| `PHOTOMETER_CALIBRATE` | `0x0402` | planned |
+| `PHOTOMETER_GET_WAVELENGTHS` | `0x0403` | planned |
+
+Normal response pattern:
+
+```text
+COMMAND -> ACK -> DATA... -> DONE
+COMMAND -> ACK -> NACK
+```
+
+Transport drops such as wrong destination, wrong message type, Standard ID and
+wrong DLC are intentionally silent.
+
+## Bench Validation
+
+Stage 1 service-level validation has been completed on a SocketCAN bench with
+a CAN adapter acting as the Conductor emulator.
+
+Validated groups:
+
+- CAN adapter baseline: `can0`, `1 Mbit/s`, `ERROR-ACTIVE`
+- direct `F001 GET_DEVICE_INFO`
+- broadcast `F001 GET_DEVICE_INFO`
+- `F004 GET_UID`
+- `F007 GET_STATUS` with 18 common metrics
+- non-discovery broadcast drop policy
+- foreign destination drop
+- wrong message type drop
+- wrong DLC drop
+- Standard ID filter
+- unknown command terminal `NACK`
+- `FLASH_COMMIT`
+- invalid and valid `SET_NODE_ID`
+- wrong and valid `REBOOT`
+- wrong and valid `FACTORY_RESET`
+- current photometer domain routing stub
+
+SPI/ADC validation is intentionally not marked as passed yet. The current bench
+does not have the external `ADS8688` installed, so ADS8688/MCP transaction
+timing and logic-analyzer validation remain open.
+
+## SocketCAN Test Script
+
+The project includes an executor-style bench helper:
+
+```bash
+./App_users/can_photometer_service_test.sh
+```
+
+Prepare `can0`:
+
+```bash
+./App_users/can_photometer_service_test.sh setup
+```
+
+Run safe service tests without valid reset/factory reset:
+
+```bash
+./App_users/can_photometer_service_test.sh all-safe
+```
+
+Run valid reset/factory-reset tests explicitly:
+
+```bash
+ALLOW_RESET_TESTS=1 ./App_users/can_photometer_service_test.sh reset-tests
+```
+
+Manual smoke examples:
+
+```bash
+candump can0 -x
+cansend can0 00501000#01F0000000000000
+cansend can0 00501000#07F0000000000000
+```
+
+## Build
+
+The project is generated for STM32CubeIDE 1.19.x.
+
+From STM32CubeIDE:
+
+1. Import the project.
+2. Select the Debug configuration.
+3. Build `STM32F103_photometer`.
+
+Headless local build, if the STM32CubeIDE GCC toolchain is in `PATH`:
+
+```bash
+make -C Debug all -j4
+```
+
+## Repository Layout
+
+```text
+App/
+  inc/                 application headers
+  src/                 application modules
+  src/tasks/           FreeRTOS task entry implementations
+
+App_users/
+  can_photometer_service_test.sh
+
+Core/
+  STM32Cube generated startup, main, interrupts
+
+Drivers/
+  STM32 HAL and CMSIS
+
+Middlewares/
+  FreeRTOS
+
+readme/
+  local workspace documentation pointers
+```
+
+## Next Work
+
+Immediate next engineering tasks:
+
+- confirm `ADC_RST` and `STB` active levels on hardware
+- implement GPIO helpers for ADC reset, CAN standby and status LEDs
+- implement `spi_bus.*` infrastructure with `spi_mutex`
+- implement CS helpers for `CS_1..CS_9`
+- prepare `mcp41xxx_driver` and `ads8688_driver` skeletons
+- define photometer DATA packing and calibration RAM model
+
+Hardware-dependent validation still required:
+
+- ADS8688 command/response sequence
+- MCP frame timing and gain-code application
+- CPOL/CPHA validation per SPI device
+- SCLK, CS setup/hold and all-CS-deassert recovery with a logic analyzer
+
+## Documentation
+
+This firmware repository contains the publishable firmware project. During local
+development, detailed DDS-240 ecosystem documentation is maintained in the
+workspace-level `DDS-240_readme` folder. The local pointer file is:
+
+```text
+readme/README.md
+```
