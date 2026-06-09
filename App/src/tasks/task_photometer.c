@@ -9,6 +9,7 @@
 
 #include "app_config.h"
 #include "app_queues.h"
+#include "can_protocol.h"
 #include "cmsis_os.h"
 
 void app_start_task_photometer(void *argument)
@@ -22,8 +23,11 @@ void app_start_task_photometer(void *argument)
             /*
              * Доменный слой фотометра.
              * Позже здесь будет scan/calibration/get wavelengths.
+             *
+             * Пока аппаратная логика не реализована, закрываем транзакцию NACK,
+             * чтобы команда не зависала после ACK от dispatcher.
              */
-            (void)command;
+            CAN_SendNack(command.cmd_code, CAN_ERR_UNKNOWN_CMD);
         }
     }
 }

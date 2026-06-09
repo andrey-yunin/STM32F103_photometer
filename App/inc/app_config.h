@@ -37,17 +37,19 @@
 
 /* CAN Handler -> Dispatcher */
 typedef struct {
-	uint16_t cmd_code;              /* Payload bytes 0..1, little-endian */
+    uint16_t cmd_code;              /* Payload bytes 0..1, little-endian */
     uint8_t  device_id;             /* Payload byte 2: photometer id / target id */
+    uint8_t  src_addr;              /* CAN Extended ID source address */
+    uint8_t  dst_addr;              /* CAN Extended ID destination address */
     uint8_t  data[5];               /* Payload bytes 3..7 */
     uint8_t  data_len;              /* Number of valid bytes in data[] */
 } ParsedCanCommand_t;
 
 /* Dispatcher -> Photometer task */
 typedef struct {
-	uint16_t cmd_code;              /* Original low-level command for ACK/NACK/DONE */
+    uint16_t cmd_code;              /* Original low-level command for ACK/NACK/DONE */
     uint8_t  photometer_id;         /* Usually 0 for one photometer module */
-    uint8_t wavelength_mask;       /* Bit0=340nm ... Bit7=670nm */
+    uint8_t  wavelength_mask;       /* Bit0=340nm ... Bit7=670nm */
     uint8_t  flags;                 /* Reserved for calibration/scan options */
     uint8_t  data[4];               /* Reserved command parameters */
     uint8_t  data_len;
@@ -55,13 +57,13 @@ typedef struct {
 
 /* Raw CAN RX frame wrapper */
 typedef struct {
-	CAN_RxHeaderTypeDef header;
+    CAN_RxHeaderTypeDef header;
     uint8_t data[CAN_DATA_MAX_LEN];
 } CanRxFrame_t;
 
 /* Raw CAN TX frame wrapper */
 typedef struct {
-	CAN_TxHeaderTypeDef header;
+    CAN_TxHeaderTypeDef header;
     uint8_t data[CAN_DATA_MAX_LEN];
 } CanTxFrame_t;
 

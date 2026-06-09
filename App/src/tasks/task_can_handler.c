@@ -8,12 +8,35 @@
 #include "tasks/task_can_handler.h"
 
 #include "app_config.h"
+#include "app_flash.h"
+#include "app_queues.h"
+#include "can_protocol.h"
 #include "cmsis_os.h"
 #include "main.h"
 
 #include <string.h>
 
+extern CAN_HandleTypeDef hcan;
+
+#define CAN_TASK_WAIT_MS          100U
+#define CAN_TX_MAILBOX_WAIT_MS    10U
+
 static volatile CanDiagnostics_t g_can_diag;
+
+/*
+ * Queue one outgoing CAN frame for transport TX.
+ *
+ * All ACK/NACK/DATA/DONE frames must pass through this helper so only
+ * task_can_handler owns physical bxCAN mailbox access.
+ */
+static void CAN_QueueTxFrame(const CanTxFrame_t *tx)
+{
+    if (osMessageQueuePut(can_tx_queueHandle, tx, 0U, 0U) == osOK) {
+        (void)osThreadFlagsSet(task_can_handleHandle, FLAG_CAN_TX);
+    } else {
+        g_can_diag.tx_queue_overflow++;
+    }
+}
 
 void CAN_Diagnostics_GetSnapshot(CanDiagnostics_t *out)
 {
@@ -42,18 +65,320 @@ void CAN_Diagnostics_RecordCanError(uint32_t hal_error, uint32_t esr)
     g_can_diag.can_error_callback_count++;
     g_can_diag.last_hal_error = hal_error;
     g_can_diag.last_esr = esr;
+
+    if ((esr & CAN_ESR_EWGF) != 0U) {
+        g_can_diag.error_warning_count++;
+    }
+
+    if ((esr & CAN_ESR_EPVF) != 0U) {
+        g_can_diag.error_passive_count++;
+    }
+
+    if ((esr & CAN_ESR_BOFF) != 0U) {
+        g_can_diag.bus_off_count++;
+    }
+}
+
+/*
+ * Send positive command acknowledgment.
+ *
+ * ACK means the Dispatcher accepted a valid low-level command for processing.
+ * It does not mean the command has completed; completion is reported by DONE.
+ */
+void CAN_SendAck(uint16_t cmd_code)
+{
+    CanTxFrame_t tx;
+    uint8_t src_addr = (uint8_t)AppConfig_GetPerformerID();
+
+    memset(&tx, 0, sizeof(tx));
+
+    tx.header.ExtId = CAN_BUILD_ID(CAN_PRIORITY_NORMAL,
+                                   CAN_MSG_TYPE_ACK,
+                                   CAN_ADDR_CONDUCTOR,
+                                   src_addr);
+    tx.header.IDE = CAN_ID_EXT;
+    tx.header.RTR = CAN_RTR_DATA;
+    tx.header.DLC = CAN_FRAME_DLC;
+
+    tx.data[0] = (uint8_t)(cmd_code & 0xFFU);
+    tx.data[1] = (uint8_t)((cmd_code >> 8) & 0xFFU);
+
+    CAN_QueueTxFrame(&tx);
+}
+
+/*
+ * Send negative command result.
+ *
+ * NACK is used after a command reached Dispatcher/domain logic but cannot be
+ * accepted or completed. Transport drops are not reported with NACK.
+ */
+void CAN_SendNack(uint16_t cmd_code, uint16_t error_code)
+{
+    CanTxFrame_t tx;
+    uint8_t src_addr = (uint8_t)AppConfig_GetPerformerID();
+
+    memset(&tx, 0, sizeof(tx));
+
+    tx.header.ExtId = CAN_BUILD_ID(CAN_PRIORITY_NORMAL,
+                                   CAN_MSG_TYPE_NACK,
+                                   CAN_ADDR_CONDUCTOR,
+                                   src_addr);
+
+    tx.header.IDE = CAN_ID_EXT;
+    tx.header.RTR = CAN_RTR_DATA;
+    tx.header.DLC = CAN_FRAME_DLC;
+
+    tx.data[0] = (uint8_t)(cmd_code & 0xFFU);
+    tx.data[1] = (uint8_t)((cmd_code >> 8) & 0xFFU);
+    tx.data[2] = (uint8_t)(error_code & 0xFFU);
+    tx.data[3] = (uint8_t)((error_code >> 8) & 0xFFU);
+
+    CAN_QueueTxFrame(&tx);
+}
+
+/*
+ * Send command completion.
+ *
+ * DONE means the low-level executor command reached its defined postcondition.
+ * For photometer scan this will be sent only after all DATA frames are queued.
+ */
+void CAN_SendDone(uint16_t cmd_code, uint8_t device_id)
+{
+    CanTxFrame_t tx;
+    uint8_t src_addr = (uint8_t)AppConfig_GetPerformerID();
+
+    memset(&tx, 0, sizeof(tx));
+
+    tx.header.ExtId = CAN_BUILD_ID(CAN_PRIORITY_NORMAL,
+                                   CAN_MSG_TYPE_DATA_DONE_LOG,
+                                   CAN_ADDR_CONDUCTOR,
+                                   src_addr);
+    tx.header.IDE = CAN_ID_EXT;
+    tx.header.RTR = CAN_RTR_DATA;
+    tx.header.DLC = CAN_FRAME_DLC;
+
+    tx.data[0] = CAN_SUB_TYPE_DONE;
+    tx.data[1] = (uint8_t)(cmd_code & 0xFFU);
+    tx.data[2] = (uint8_t)((cmd_code >> 8) & 0xFFU);
+    tx.data[3] = device_id;
+
+    CAN_QueueTxFrame(&tx);
+}
+
+/*
+ * Send one DATA frame for the active command transaction.
+ *
+ * cmd_code is not encoded into DATA payload because DATA frames have only
+ * six command-defined payload bytes. It is kept in the API to make DATA
+ * helpers command-scoped like ACK/NACK/DONE and to preserve the common
+ * executor transaction model: ACK cmd -> DATA... -> DONE/NACK cmd.
+ */
+void CAN_SendData(uint16_t cmd_code,
+                  uint8_t sequence_info,
+                  const uint8_t *data,
+                  uint8_t len)
+{
+    CanTxFrame_t tx;
+    uint8_t copy_len = len;
+    uint8_t src_addr = (uint8_t)AppConfig_GetPerformerID();
+
+    (void)cmd_code;
+
+    memset(&tx, 0, sizeof(tx));
+
+    if (copy_len > CAN_DATA_PAYLOAD_MAX) {
+        copy_len = CAN_DATA_PAYLOAD_MAX;
+    }
+
+    tx.header.ExtId = CAN_BUILD_ID(CAN_PRIORITY_NORMAL,
+                                   CAN_MSG_TYPE_DATA_DONE_LOG,
+                                   CAN_ADDR_CONDUCTOR,
+                                   src_addr);
+    tx.header.IDE = CAN_ID_EXT;
+    tx.header.RTR = CAN_RTR_DATA;
+    tx.header.DLC = CAN_FRAME_DLC;
+
+    tx.data[0] = CAN_SUB_TYPE_DATA;
+    tx.data[1] = sequence_info;
+
+    if (data != NULL) {
+        memcpy(&tx.data[2], data, copy_len);
+    }
+
+    CAN_QueueTxFrame(&tx);
 }
 
 void app_start_task_can_handler(void *argument)
 {
+    CanRxFrame_t rx_frame;
+    CanTxFrame_t tx_frame;
+    uint32_t tx_mailbox;
+
     (void)argument;
 
+    /*
+     * Configure bxCAN hardware filter.
+     *
+     * Hardware keeps only Extended ID traffic on FIFO0.
+     * NodeID, message type, DLC and command validation stay in software so
+     * the transport behavior matches the common DDS-240 executor layer.
+     */
+    CAN_FilterTypeDef filter = {0};
+
+    filter.FilterBank = 0;
+    filter.FilterMode = CAN_FILTERMODE_IDMASK;
+    filter.FilterScale = CAN_FILTERSCALE_32BIT;
+    filter.FilterIdHigh = 0x0000U;
+    filter.FilterIdLow = (uint16_t)(1U << 2);
+    filter.FilterMaskIdHigh = 0x0000U;
+    filter.FilterMaskIdLow = (uint16_t)(1U << 2);
+    filter.FilterFIFOAssignment = CAN_RX_FIFO0;
+    filter.FilterActivation = ENABLE;
+    filter.SlaveStartFilterBank = 14;
+
+    if (HAL_CAN_ConfigFilter(&hcan, &filter) != HAL_OK) {
+        Error_Handler();
+    }
+
+    /*
+     * Start CAN and enable RX/error notifications.
+     *
+     * RX_FIFO0_MSG_PENDING is the normal receive path.
+     * Error notifications are used only for diagnostics counters exposed later
+     * through GET_STATUS.
+     */
+    if (HAL_CAN_Start(&hcan) != HAL_OK) {
+        Error_Handler();
+    }
+
+    if (HAL_CAN_ActivateNotification(&hcan,
+                                     CAN_IT_RX_FIFO0_MSG_PENDING |
+                                     CAN_IT_RX_FIFO0_FULL |
+                                     CAN_IT_RX_FIFO0_OVERRUN |
+                                     CAN_IT_ERROR_WARNING |
+                                     CAN_IT_ERROR_PASSIVE |
+                                     CAN_IT_BUSOFF |
+                                     CAN_IT_LAST_ERROR_CODE |
+                                     CAN_IT_ERROR) != HAL_OK) {
+        Error_Handler();
+    }
+
     for (;;) {
+        uint32_t flags = osThreadFlagsWait(FLAG_CAN_RX | FLAG_CAN_TX,
+                                           osFlagsWaitAny,
+                                           CAN_TASK_WAIT_MS);
+
+        if ((flags & osFlagsError) != 0U) {
+            continue;
+        }
+
         /*
-         * Общий executor layer.
-         * Позже здесь будет bxCAN RX/TX path:
-         * can_rx_queue -> dispatcher_queue, can_tx_queue -> HAL_CAN_AddTxMessage.
+         * Process RX frames outside IRQ context.
+         *
+         * The ISR only moves raw frames into can_rx_queue. All transport
+         * validation happens here in task context.
          */
-        (void)osThreadFlagsWait(FLAG_CAN_RX | FLAG_CAN_TX, osFlagsWaitAny, 10U);
+        if ((flags & FLAG_CAN_RX) != 0U) {
+            while (osMessageQueueGet(can_rx_queueHandle, &rx_frame, NULL, 0U) == osOK) {
+                /*
+                 * Apply common executor transport drops.
+                 *
+                 * Invalid transport frames are silently dropped and counted.
+                 * Dispatcher owns ACK/NACK policy, so CAN handler must not send
+                 * application responses here.
+                 */
+                if (rx_frame.header.IDE != CAN_ID_EXT) {
+                    g_can_diag.dropped_not_ext++;
+                    continue;
+                }
+
+                uint32_t can_id = rx_frame.header.ExtId;
+                uint8_t dst_addr = CAN_GET_DST_ADDR(can_id);
+                uint8_t src_addr = CAN_GET_SRC_ADDR(can_id);
+                uint8_t my_addr = (uint8_t)AppConfig_GetPerformerID();
+
+                if ((dst_addr != my_addr) &&
+                    (dst_addr != CAN_ADDR_BROADCAST)) {
+                    g_can_diag.dropped_wrong_dst++;
+                    continue;
+                }
+
+                if (CAN_GET_MSG_TYPE(can_id) != CAN_MSG_TYPE_COMMAND) {
+                    g_can_diag.dropped_wrong_type++;
+                    continue;
+                }
+
+                if (rx_frame.header.DLC != CAN_FRAME_DLC) {
+                    g_can_diag.dropped_wrong_dlc++;
+                    continue;
+                }
+
+                /*
+                 * Forward a valid command to Dispatcher.
+                 *
+                 * Payload bytes 0..1 are low-level command code, byte 2 is
+                 * executor-local device id, bytes 3..7 are command payload.
+                 */
+                ParsedCanCommand_t parsed;
+                memset(&parsed, 0, sizeof(parsed));
+
+                parsed.cmd_code = (uint16_t)rx_frame.data[0] |
+                                  ((uint16_t)rx_frame.data[1] << 8);
+                parsed.device_id = rx_frame.data[2];
+                parsed.src_addr = src_addr;
+                parsed.dst_addr = dst_addr;
+                parsed.data_len = 5U;
+
+                for (uint8_t i = 0U; i < parsed.data_len; i++) {
+                    parsed.data[i] = rx_frame.data[3U + i];
+                }
+
+                if (osMessageQueuePut(dispatcher_queueHandle, &parsed, 0U, 0U) == osOK) {
+                    g_can_diag.rx_total++;
+                } else {
+                    g_can_diag.dispatcher_queue_overflow++;
+                }
+            }
+        }
+
+        /*
+         * Drain queued TX frames.
+         *
+         * All outgoing ACK/NACK/DATA/DONE frames must pass through can_tx_queue
+         * so bxCAN mailbox access is centralized in one task.
+         */
+        if ((flags & FLAG_CAN_TX) != 0U) {
+            while (osMessageQueueGet(can_tx_queueHandle, &tx_frame, NULL, 0U) == osOK) {
+                /*
+                 * Mailbox guard.
+                 *
+                 * Wait only a short bounded time for a free TX mailbox. If none
+                 * appears, drop the frame and count it; blocking here would
+                 * stall CAN transport.
+                 */
+                uint32_t start_tick = osKernelGetTickCount();
+
+                while ((HAL_CAN_GetTxMailboxesFreeLevel(&hcan) == 0U) &&
+                       ((osKernelGetTickCount() - start_tick) < CAN_TX_MAILBOX_WAIT_MS)) {
+                    osDelay(1U);
+                }
+
+                if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) == 0U) {
+                    g_can_diag.tx_mailbox_timeout++;
+                    continue;
+                }
+
+                if (HAL_CAN_AddTxMessage(&hcan,
+                                         &tx_frame.header,
+                                         tx_frame.data,
+                                         &tx_mailbox) == HAL_OK) {
+                    g_can_diag.tx_total++;
+                } else {
+                    g_can_diag.tx_hal_error++;
+                    g_can_diag.last_hal_error = HAL_CAN_GetError(&hcan);
+                    g_can_diag.last_esr = hcan.Instance->ESR;
+                }
+            }
+        }
     }
 }

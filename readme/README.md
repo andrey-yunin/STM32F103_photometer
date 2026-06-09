@@ -55,6 +55,18 @@ Photometer project report:
 /home/andrey/STM32CubeIDE/workspace_1.19.0/DDS-240_readme/DDS-240_eko_system/Photometer/PHOTOMETER_EXECUTOR_REPORT.md
 ```
 
+Photometer service-level test plan:
+
+```text
+/home/andrey/STM32CubeIDE/workspace_1.19.0/DDS-240_readme/DDS-240_eko_system/Photometer/PHOTOMETER_SERVICE_LEVEL_TEST_PLAN.md
+```
+
+Photometer service-level SocketCAN script:
+
+```text
+/home/andrey/STM32CubeIDE/workspace_1.19.0/STM32F103_photometer/App_users/can_photometer_service_test.sh
+```
+
 CAN protocol documentation:
 
 ```text

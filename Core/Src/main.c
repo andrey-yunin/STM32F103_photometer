@@ -23,6 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "app_config.h"
+#include "app_flash.h"
 #include "app_queues.h"
 #include "tasks/task_can_handler.h"
 #include "tasks/task_dispatcher.h"
@@ -162,7 +163,11 @@ int main(void)
   spi_mutexHandle = osMutexNew(&spi_mutex_attributes);
 
   /* USER CODE BEGIN RTOS_MUTEX */
-  /* add mutexes, ... */
+  /*
+   * Load executor runtime configuration after config_mutex exists and before
+   * any task can use CAN NodeID or persistent service settings.
+   */
+  AppConfig_Init();
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */

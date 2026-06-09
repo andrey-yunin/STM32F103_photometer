@@ -42,6 +42,16 @@
 #define CAN_ADDR_THERMO_BOARD         0x40U
 #define CAN_ADDR_PHOTOMETER_BOARD     0x50U
 
+/* Dynamic NodeID range for service provisioning */
+#define CAN_DYNAMIC_NODE_ID_MIN       0x02U
+#define CAN_DYNAMIC_NODE_ID_MAX       0x7FU
+
+/* Device type IDs returned by GET_DEVICE_INFO */
+#define CAN_DEVICE_TYPE_MOTION        0x01U
+#define CAN_DEVICE_TYPE_THERMO        0x02U
+#define CAN_DEVICE_TYPE_FLUIDIC       0x03U
+#define CAN_DEVICE_TYPE_PHOTOMETER    0x04U
+
 /* Common service commands */
 #define CAN_CMD_SRV_GET_DEVICE_INFO   0xF001U
 #define CAN_CMD_SRV_REBOOT            0xF002U
@@ -113,6 +123,12 @@
 #define CAN_GET_DST_ADDR(id)          ((uint8_t)(((id) >> 16) & 0xFFU))
 #define CAN_GET_SRC_ADDR(id)          ((uint8_t)(((id) >> 8)  & 0xFFU))
 
-
+void CAN_SendAck(uint16_t cmd_code);
+void CAN_SendNack(uint16_t cmd_code, uint16_t error_code);
+void CAN_SendDone(uint16_t cmd_code, uint8_t device_id);
+void CAN_SendData(uint16_t cmd_code,
+                  uint8_t sequence_info,
+                  const uint8_t *data,
+                  uint8_t len);
 
 #endif /* INC_CAN_PROTOCOL_H_ */

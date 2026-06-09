@@ -21,5 +21,7 @@ extern osThreadId_t task_dispatcherHandle;
 extern osThreadId_t task_photometerHandle;
 extern osThreadId_t task_watchdogHandle;
 
+extern osMutexId_t config_mutexHandle;
+extern osMutexId_t spi_mutexHandle;
 
 #endif /* INC_APP_QUEUES_H_ */
