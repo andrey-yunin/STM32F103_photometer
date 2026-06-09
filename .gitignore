@@ -1,0 +1,19 @@
+# Build output directories
+Debug/
+Release/
+
+# STM32CubeIDE project metadata
+.cproject
+.project
+.mxproject
+*.launch
+.settings/
+
+# Local virtual environments and helper output
+.venv/
+pattern/
+
+# Backup and temporary files
+*.bak
+*~
+*.swp
