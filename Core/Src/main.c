@@ -25,6 +25,7 @@
 #include "app_config.h"
 #include "app_flash.h"
 #include "app_queues.h"
+#include "board_safety.h"
 #include "tasks/task_can_handler.h"
 #include "tasks/task_dispatcher.h"
 #include "tasks/task_photometer.h"
@@ -150,8 +151,8 @@ int main(void)
   MX_CAN_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
-
-   /* USER CODE END 2 */
+  Board_EnterSafeState();
+  /* USER CODE END 2 */
 
   /* Init scheduler */
   osKernelInitialize();
@@ -163,6 +164,11 @@ int main(void)
   spi_mutexHandle = osMutexNew(&spi_mutex_attributes);
 
   /* USER CODE BEGIN RTOS_MUTEX */
+  if ((config_mutexHandle == NULL) || (spi_mutexHandle == NULL)) {
+    Board_EnterSafeState();
+    Error_Handler();
+  }
+
   /*
    * Load executor runtime configuration after config_mutex exists and before
    * any task can use CAN NodeID or persistent service settings.
@@ -189,7 +195,8 @@ int main(void)
       (can_tx_queueHandle == NULL) ||
       (dispatcher_queueHandle == NULL) ||
       (photometer_queueHandle == NULL)) {
-      Error_Handler();
+    Board_EnterSafeState();
+    Error_Handler();
   }
 
   /* USER CODE END RTOS_QUEUES */
@@ -208,6 +215,13 @@ int main(void)
   task_photometerHandle = osThreadNew(start_task_photometer, NULL, &task_photometer_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
+  if ((task_can_handleHandle == NULL) ||
+      (task_watchdogHandle == NULL) ||
+      (task_dispatcherHandle == NULL) ||
+      (task_photometerHandle == NULL)) {
+    Board_EnterSafeState();
+    Error_Handler();
+  }
   /* add threads, ... */
   /* USER CODE END RTOS_THREADS */
 
@@ -481,6 +495,7 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
+  Board_EnterSafeState();
   __disable_irq();
   while (1)
   {

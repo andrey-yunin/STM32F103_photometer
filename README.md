@@ -9,9 +9,10 @@ Firmware for the **Photometer Executor** board in the DDS-240 analyzer ecosystem
 The board is an STM32F103-based low-level executor responsible for optical
 measurement commands received from the DDS-240 Conductor over CAN.
 
-The current firmware milestone validates the common executor layer:
-CAN transport, dispatcher policy, service commands, persistent NodeID handling
-and the first photometer command routing stub.
+The current firmware milestone validates the common executor layer and adds the
+first shared SPI infrastructure boundary:
+CAN transport, dispatcher policy, service commands, persistent NodeID handling,
+board safe-state, `spi_bus.*`, and the first photometer command routing stub.
 
 ## Current Status
 
@@ -19,12 +20,14 @@ and the first photometer command routing stub.
 | --- | --- |
 | STM32CubeIDE project | Builds locally |
 | FreeRTOS task baseline | Implemented |
+| Board safe-state/startup hardening | Implemented |
 | CAN transport | Bench validated |
 | Service commands `F001..F007` | Bench validated |
 | Runtime NodeID provisioning | Bench validated |
+| SPI bus infrastructure | Implemented |
 | Photometer domain commands | Routing stub only |
-| SPI/ADC/MCP drivers | Planned |
-| ADS8688 bench validation | Blocked until ADC hardware is available |
+| ADS8688/MCP device drivers | Planned |
+| SPI validation | MCU-side logic-analyzer bring-up open; full device validation requires hardware |
 
 Latest local Debug build size:
 
@@ -76,7 +79,7 @@ Core/
   STM32Cube HAL startup, interrupts, generated RTOS object creation
 
 App/inc, App/src
-  common executor config, queues, flash config, CAN protocol helpers
+  common executor config, queues, flash config, board safety, SPI bus, CAN protocol helpers
 
 App/src/tasks
   task_can_handler    bxCAN RX/TX transport owner
@@ -96,6 +99,14 @@ RTOS objects:
   `can_rx_queue`, `can_tx_queue`, `dispatcher_queue`, `photometer_queue`
 - mutexes:
   `config_mutex`, `spi_mutex`
+
+Startup hardening:
+
+- `Board_EnterSafeState()` sets `CS_1..CS_9 = HIGH`
+- `LED_CAN` and `LED_WORK` are driven to reset/off according to current Cube startup polarity
+- `config_mutex`, `spi_mutex`, all queues and all tasks are checked before scheduler start
+- startup/resource failures and `Error_Handler()` enter board safe-state
+- `ADC_RST` and `STB` are intentionally left out of board safe-state until active levels are confirmed
 
 ## CAN Executor Contract
 
@@ -161,9 +172,11 @@ Validated groups:
 - wrong and valid `FACTORY_RESET`
 - current photometer domain routing stub
 
-SPI/ADC validation is intentionally not marked as passed yet. The current bench
-does not have the external `ADS8688` installed, so ADS8688/MCP transaction
-timing and logic-analyzer validation remain open.
+SPI device-level validation is intentionally not marked as passed yet. The
+shared `spi_bus.*` layer is implemented, but ADS8688/MCP transaction semantics,
+MISO behavior and fault recovery still require hardware validation. MCU-side
+CS/SCK/MOSI timing can be checked with a logic analyzer before the devices are
+installed.
 
 ## SocketCAN Test Script
 
@@ -245,9 +258,8 @@ Immediate next engineering tasks:
 
 - confirm `ADC_RST` and `STB` active levels on hardware
 - implement GPIO helpers for ADC reset, CAN standby and status LEDs
-- implement `spi_bus.*` infrastructure with `spi_mutex`
-- implement CS helpers for `CS_1..CS_9`
-- prepare `mcp41xxx_driver` and `ads8688_driver` skeletons
+- add a temporary/debug SPI exercise path for logic-analyzer bring-up
+- prepare `mcp41xxx_driver` and `ads8688_driver` skeletons on top of `spi_bus.*`
 - define photometer DATA packing and calibration RAM model
 
 Hardware-dependent validation still required:
