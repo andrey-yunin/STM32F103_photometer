@@ -50,7 +50,7 @@ Photometer hardware model:
 - 8 wavelength channels:
   `340`, `405`, `450`, `510`, `546`, `578`, `630`, `670 nm`
 - external 8-channel ADC: `ADS8688` / compatible 8688-family device
-- 8 digital potentiometers: `MCP41100` / MCP41xxx family
+- 8 digital potentiometers: `MCP41100` (MCP41xxx family datasheet)
 - per-channel analog cascade:
   `photodiode -> MAX4238AUT -> CBM8606 + MCP feedback gain -> ADS8688`
 
