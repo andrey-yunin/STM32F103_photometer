@@ -15,11 +15,11 @@
 #include <string.h>
 
 /*
- * Состояние контроллера фотометра.
+ * Photometer controller runtime state.
  *
- * Владелец состояния: только task_photometer.
- * Dispatcher сюда не пишет: он только кладет PhotometerCommand_t в очередь.
- * Драйверы MCP/ADC/GPIO этого состояния не знают.
+ * Owner: task_photometer only.
+ * Dispatcher does not write this state; it only queues PhotometerCommand_t.
+ * MCP/ADC/GPIO drivers do not know about this state.
  */
 typedef struct {
 	bool busy;
@@ -82,6 +82,10 @@ static const uint16_t s_wavelength_nm[PHOTOMETER_CHANNEL_COUNT] = {
 		630U,
 		670U };
 
+/*
+ * DATA sequence follows the common executor DATA format:
+ * bit7 marks EOT, bits 6..0 carry the frame index.
+ */
 static uint8_t Photometer_MakeSequence(uint8_t index, bool is_last)
 {
 	uint8_t sequence = (uint8_t)(index & CAN_DATA_SEQ_INDEX_MASK);
@@ -102,12 +106,20 @@ static void Photometer_HandleGetWavelengths(const PhotometerCommand_t *command)
 	uint16_t wavelengths[PHOTOMETER_CHANNEL_COUNT];
     uint8_t count = 0U;
 
+    /*
+     * Low-level 0x0403 returns supported wavelength values in canonical channel
+     * order. Conductor converts this into the Host-level count + UINT16[] model.
+     */
     for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
     	if ((s_photometer.supported_wavelength_mask & (1U << i)) != 0U) {
     		wavelengths[count++] = s_wavelength_nm[i];
     	}
     }
 
+    /*
+     * DATA payload has 6 command-defined bytes, so one frame carries up to
+     * three UINT16 wavelength values.
+     */
     for (uint8_t sent = 0U, seq = 0U; sent < count; seq++) {
     	uint8_t data[CAN_DATA_PAYLOAD_MAX] = {0};
         uint8_t values_in_frame = 0U;
@@ -126,10 +138,106 @@ static void Photometer_HandleGetWavelengths(const PhotometerCommand_t *command)
     CAN_SendDone(command->cmd_code, command->photometer_id);
 }
 
+/*
+ * Domain channel -> physical MCP mapping.
+ *
+ * The MCP driver deals with physical SPI devices only. Wavelength meaning stays
+ * here, in the photometer controller.
+ */
+static const Mcp41100Device_t s_mcp_by_channel[PHOTOMETER_CHANNEL_COUNT] = {
+		MCP41100_DEVICE_0,
+		MCP41100_DEVICE_1,
+		MCP41100_DEVICE_2,
+		MCP41100_DEVICE_3,
+		MCP41100_DEVICE_4,
+		MCP41100_DEVICE_5,
+		MCP41100_DEVICE_6,
+		MCP41100_DEVICE_7
+	};
+
+/*
+ * Convert device-driver failures into executor-level NACK codes.
+ *
+ * SPI transport failures are separated from MCP/domain failures so diagnostics
+ * can later show whether the fault is bus-level or device/API-level.
+ */
+static uint16_t Photometer_MapMcpStatusToNack(Mcp41100Status_t status)
+{
+    switch (status) {
+    case MCP41100_OK:
+        return CAN_ERR_NONE;
+
+    case MCP41100_SPI_INVALID_DEVICE:
+    case MCP41100_SPI_INVALID_ARG:
+    case MCP41100_SPI_MUTEX_TIMEOUT:
+    case MCP41100_SPI_ISR_CONTEXT:
+    case MCP41100_SPI_TIMEOUT:
+    case MCP41100_SPI_HAL_ERROR:
+        return CAN_ERR_PHOT_SPI_ERROR;
+
+    case MCP41100_INVALID_DEVICE:
+    case MCP41100_INVALID_ARG:
+    case MCP41100_INTERNAL_ERROR:
+    default:
+        return CAN_ERR_PHOT_MCP_ERROR;
+    }
+}
+
+static bool Photometer_ApplyGainMask(uint8_t wavelength_mask)
+{
+    bool success = true;
+    uint16_t last_nack = CAN_ERR_NONE;
+
+    /*
+     * Apply the current RAM gain_code[] to every selected wavelength channel.
+     * This is not calibration: it only pushes already selected wiper values to
+     * the MCP41100 devices.
+     */
+    for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
+        uint8_t bit = (uint8_t)(1U << i);
+
+        if ((wavelength_mask & bit) == 0U) {
+            continue;
+        }
+
+        Mcp41100Status_t status =
+                Mcp41100_WriteWiper(s_mcp_by_channel[i], s_photometer.gain_code[i]);
+
+        if (status == MCP41100_OK) {
+            s_photometer.mcp_error_mask &= (uint8_t)~bit;
+            continue;
+        }
+
+        success = false;
+        s_photometer.mcp_error_mask |= bit;
+        last_nack = Photometer_MapMcpStatusToNack(status);
+    }
+
+    /*
+     * A partial MCP write failure makes the photometer state untrusted. SCAN and
+     * CALIBRATE must not continue from a state where some gain channels may not
+     * match the controller's RAM model.
+     */
+    if (!success) {
+        s_photometer.state = CAN_PHOTOMETER_STATE_FAULT;
+        s_photometer.last_executor_nack = last_nack;
+        s_photometer.last_scan_status = CAN_PHOTOMETER_SCAN_STATUS_MCP_ERROR;
+        s_photometer.last_calibration_status = CAN_PHOTOMETER_CAL_STATUS_MCP_ERROR;
+    }
+
+    return success;
+}
 
 void app_start_task_photometer(void *argument)
 {
 	Photometer_InitRuntimeState();
+
+	/*
+	 * Apply safe startup gain to MCP devices.
+	 * This is not calibration: after a successful write the controller still
+	 * stays in NEED_CALIBRATION until PHOTOMETER_CALIBRATE completes.
+	 */
+	(void)Photometer_ApplyGainMask(s_photometer.supported_wavelength_mask);
 
     PhotometerCommand_t command;
 
@@ -138,9 +246,9 @@ void app_start_task_photometer(void *argument)
     for (;;) {
         if (osMessageQueueGet(photometer_queueHandle, &command, NULL, 100U) == osOK) {
             /*
-             * Доменный слой фотометра.
-             * обработка доменных команд фотометра; scan/calibrate пока не
-             * реализованы
+             * Photometer domain command handling.
+             * SCAN and CALIBRATE are intentionally left pending until ADC and
+             * optical timing are implemented.
              */
 
         	switch (command.cmd_code) {

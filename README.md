@@ -10,9 +10,10 @@ The board is an STM32F103-based low-level executor responsible for optical
 measurement commands received from the DDS-240 Conductor over CAN.
 
 The current firmware milestone validates the common executor layer and adds the
-first shared SPI infrastructure boundary:
+first photometer hardware boundary modules:
 CAN transport, dispatcher policy, service commands, persistent NodeID handling,
-board safe-state, `spi_bus.*`, and the first photometer command routing stub.
+board safe-state, `spi_bus.*`, `mcp41100_driver.*`, an ADS8688 driver skeleton,
+and the first implemented photometer capability command.
 
 ## Current Status
 
@@ -25,14 +26,15 @@ board safe-state, `spi_bus.*`, and the first photometer command routing stub.
 | Service commands `F001..F007` | Bench validated |
 | Runtime NodeID provisioning | Bench validated |
 | SPI bus infrastructure | Implemented |
-| Photometer domain commands | Routing stub only |
-| ADS8688/MCP device drivers | Planned |
-| SPI validation | MCU-side logic-analyzer bring-up open; full device validation requires hardware |
+| MCP41100 driver | Implemented, hardware validation open |
+| ADS8688 driver | Skeleton/API only, readout validation open |
+| Photometer domain commands | `0x0403` implemented; scan/calibrate pending |
+| SPI validation | MCU-side logic-analyzer smoke PASS; full device validation requires hardware |
 
-Latest local Debug build size:
+Latest confirmed build:
 
 ```text
-text=32776, data=16, bss=13528
+STM32CubeIDE Debug build clean after ADS8688 skeleton.
 ```
 
 ## Hardware Baseline
@@ -79,12 +81,13 @@ Core/
   STM32Cube HAL startup, interrupts, generated RTOS object creation
 
 App/inc, App/src
-  common executor config, queues, flash config, board safety, SPI bus, CAN protocol helpers
+  common executor config, queues, flash config, board safety, SPI bus, CAN protocol helpers,
+  MCP41100 and ADS8688 boundary drivers
 
 App/src/tasks
   task_can_handler    bxCAN RX/TX transport owner
   task_dispatcher     service/domain routing and ACK/NACK policy
-  task_photometer     photometer domain task, currently a safe stub
+  task_photometer     photometer domain task, GET_WAVELENGTHS backend
   task_watchdog       supervisor placeholder
 
 App_users
@@ -135,8 +138,8 @@ Photometer low-level commands reserved for the domain layer:
 | Command | Code | Current behavior |
 | --- | --- | --- |
 | `PHOTOMETER_SCAN` | `0x0401` | routed to domain stub, terminal `NACK` |
-| `PHOTOMETER_CALIBRATE` | `0x0402` | planned |
-| `PHOTOMETER_GET_WAVELENGTHS` | `0x0403` | planned |
+| `PHOTOMETER_CALIBRATE` | `0x0402` | routed to domain stub, terminal `NACK` |
+| `PHOTOMETER_GET_WAVELENGTHS` | `0x0403` | implemented, `ACK -> DATA... -> DONE` |
 
 Normal response pattern:
 
@@ -170,13 +173,13 @@ Validated groups:
 - invalid and valid `SET_NODE_ID`
 - wrong and valid `REBOOT`
 - wrong and valid `FACTORY_RESET`
-- current photometer domain routing stub
+- current photometer domain routing stub for scan/calibrate
 
 SPI device-level validation is intentionally not marked as passed yet. The
-shared `spi_bus.*` layer is implemented, but ADS8688/MCP transaction semantics,
-MISO behavior and fault recovery still require hardware validation. MCU-side
-CS/SCK/MOSI timing can be checked with a logic analyzer before the devices are
-installed.
+shared `spi_bus.*` layer, MCP41100 driver and ADS8688 skeleton are implemented,
+but ADS8688 command/response sequencing, MISO behavior, MCP device semantics
+and fault recovery still require hardware validation. MCU-side CS/SCK/MOSI
+timing has been checked with a logic analyzer for connected lines.
 
 ## SocketCAN Test Script
 
@@ -258,8 +261,8 @@ Immediate next engineering tasks:
 
 - confirm `ADC_RST` and `STB` active levels on hardware
 - implement GPIO helpers for ADC reset, CAN standby and status LEDs
-- add a temporary/debug SPI exercise path for logic-analyzer bring-up
-- prepare `mcp41xxx_driver` and `ads8688_driver` skeletons on top of `spi_bus.*`
+- integrate MCP/ADS diagnostics into `F007 GET_STATUS`
+- continue ADS8688 status mapping while keeping production readout disabled
 - define photometer DATA packing and calibration RAM model
 
 Hardware-dependent validation still required:

@@ -1,0 +1,132 @@
+/*
+ * ads8688_driver.c
+ *
+ *  Created on: Jun 16, 2026
+ *      Author: andrey
+ */
+
+#include "ads8688_driver.h"
+#include "main.h"
+#include "spi_bus.h"
+#include <stdint.h>
+#include <string.h>
+
+#define ADS8688_NO_SPI_STATUS        UINT32_MAX
+#define ADS8688_NO_COMMAND           0x00000000UL
+
+/*
+ * ADS8688 manual channel select command words.
+ *
+ * These values come from the ADS8688 command register map. They are recorded
+ * for diagnostics now; real command/response sequencing is validated later.
+ */
+static const uint16_t s_ads8688_manual_channel_command[ADS8688_CHANNEL_COUNT] = {
+		0xC000U,
+		0xC400U,
+		0xC800U,
+		0xCC00U,
+		0xD000U,
+		0xD400U,
+		0xD800U,
+		0xDC00U
+};
+
+/*
+ * ADS8688 driver diagnostics.
+ *
+ * These counters belong to the ADC boundary driver only. Photometer domain
+ * status and wavelength masks are handled above this layer.
+ */
+static volatile Ads8688Diagnostics_t g_ads8688_diag;
+
+/*
+ * Record ADS8688 operation status and grouped diagnostic counters.
+ */
+static void Ads8688_RecordStatus(Ads8688Status_t status, uint32_t spi_status)
+{
+	g_ads8688_diag.last_status = (uint32_t)status;
+	g_ads8688_diag.last_spi_status = spi_status;
+
+	switch (status) {
+	case ADS8688_INVALID_CHANNEL:
+		g_ads8688_diag.invalid_channel_count++;
+		break;
+
+	case ADS8688_INVALID_ARG:
+		g_ads8688_diag.invalid_arg_count++;
+		break;
+
+	case ADS8688_SEQUENCE_UNVALIDATED:
+		g_ads8688_diag.sequence_unvalidated_count++;
+		break;
+
+	case ADS8688_PROTOCOL_ERROR:
+		g_ads8688_diag.protocol_error_count++;
+		break;
+
+	case ADS8688_INTERNAL_ERROR:
+		g_ads8688_diag.internal_error_count++;
+		break;
+
+	case ADS8688_OK:
+	default:
+		break;
+	}
+}
+
+/*
+ * Copy ADS8688 diagnostics using a short critical section.
+ *
+ * The snapshot is intended for future F007 domain metrics and service tools.
+ */
+void Ads8688_GetDiagnostics(Ads8688Diagnostics_t *out)
+{
+	uint32_t primask;
+
+	if (out == NULL) {
+		Ads8688_RecordStatus(ADS8688_INVALID_ARG, ADS8688_NO_SPI_STATUS);
+		return;
+	}
+
+	primask = __get_PRIMASK();
+	__disable_irq();
+
+	memcpy(out, (const void *)&g_ads8688_diag, sizeof(*out));
+
+	__set_PRIMASK(primask);
+}
+
+/*
+ * Validate one ADC channel read request.
+ *
+ * Real ADS8688 command/response sequencing is intentionally left unvalidated
+ * until the ADC is available on the bench with MISO and logic-analyzer checks.
+ */
+Ads8688Status_t Ads8688_ReadChannel(Ads8688Channel_t channel, uint16_t *raw)
+{
+	if (raw == NULL) {
+		Ads8688_RecordStatus(ADS8688_INVALID_ARG, ADS8688_NO_SPI_STATUS);
+		return ADS8688_INVALID_ARG;
+	}
+
+	if ((uint32_t)channel >= ADS8688_CHANNEL_COUNT) {
+		g_ads8688_diag.last_channel = (uint32_t)channel;
+		g_ads8688_diag.last_command = ADS8688_NO_COMMAND;
+		g_ads8688_diag.last_raw = 0U;
+
+		Ads8688_RecordStatus(ADS8688_INVALID_CHANNEL, ADS8688_NO_SPI_STATUS);
+		return ADS8688_INVALID_CHANNEL;
+	}
+
+	/*
+	 * Keep the output deterministic until real ADS8688 readout is validated.
+	 */
+	*raw = 0U;
+	g_ads8688_diag.last_channel = (uint32_t)channel;
+	g_ads8688_diag.last_command =
+			(uint32_t)s_ads8688_manual_channel_command[(uint32_t)channel];
+	g_ads8688_diag.last_raw = 0U;
+
+	Ads8688_RecordStatus(ADS8688_SEQUENCE_UNVALIDATED, ADS8688_NO_SPI_STATUS);
+	return ADS8688_SEQUENCE_UNVALIDATED;
+}
