@@ -51,6 +51,10 @@ static void Mcp41100_RecordStatus(Mcp41100Status_t status,
 	g_mcp41100_diag.last_spi_status = spi_status;
 
 	switch (status) {
+	case MCP41100_FRAME_SENT:
+		g_mcp41100_diag.frame_sent_count++;
+		break;
+
 	case MCP41100_INVALID_DEVICE:
 		g_mcp41100_diag.invalid_device_count++;
 		break;
@@ -59,69 +63,12 @@ static void Mcp41100_RecordStatus(Mcp41100Status_t status,
 		g_mcp41100_diag.invalid_arg_count++;
 		break;
 
-	case MCP41100_SPI_INVALID_DEVICE:
-		g_mcp41100_diag.spi_invalid_device_count++;
-		break;
-
-	case MCP41100_SPI_INVALID_ARG:
-		g_mcp41100_diag.spi_invalid_arg_count++;
-		break;
-
-	case MCP41100_SPI_MUTEX_TIMEOUT:
-		g_mcp41100_diag.spi_mutex_timeout_count++;
-		break;
-
-	case MCP41100_SPI_ISR_CONTEXT:
-		g_mcp41100_diag.spi_isr_context_count++;
-		break;
-
-	case MCP41100_SPI_TIMEOUT:
-		g_mcp41100_diag.spi_timeout_count++;
-		break;
-
-	case MCP41100_SPI_HAL_ERROR:
-		g_mcp41100_diag.spi_hal_error_count++;
-		break;
-
-	case MCP41100_INTERNAL_ERROR:
-		g_mcp41100_diag.internal_error_count++;
-		break;
-
-	case MCP41100_OK:
+	case MCP41100_TRANSPORT_ERROR:
+		g_mcp41100_diag.transport_error_count++;
 		break;
 
 	default:
-		g_mcp41100_diag.internal_error_count++;
 		break;
-	}
-}
-
-static Mcp41100Status_t Mcp41100_MapSpiStatus(SpiBusStatus_t spi_status)
-{
-	switch (spi_status) {
-	case SPI_BUS_OK:
-		return MCP41100_OK;
-
-	case SPI_BUS_INVALID_DEVICE:
-		return MCP41100_SPI_INVALID_DEVICE;
-
-	case SPI_BUS_INVALID_ARG:
-		return MCP41100_SPI_INVALID_ARG;
-
-	case SPI_BUS_MUTEX_TIMEOUT:
-		return MCP41100_SPI_MUTEX_TIMEOUT;
-
-	case SPI_BUS_ISR_CONTEXT:
-		return MCP41100_SPI_ISR_CONTEXT;
-
-	case SPI_BUS_HAL_TIMEOUT:
-		return MCP41100_SPI_TIMEOUT;
-
-	case SPI_BUS_HAL_ERROR:
-		return MCP41100_SPI_HAL_ERROR;
-
-	default:
-		return MCP41100_INTERNAL_ERROR;
 	}
 }
 
@@ -130,13 +77,17 @@ Mcp41100Status_t Mcp41100_WriteWiper(Mcp41100Device_t device,
 {
 	uint8_t tx_frame[2];
 	SpiBusStatus_t spi_status;
-	Mcp41100Status_t status;
+
+	g_mcp41100_diag.write_request_count++;
 
 	if ((uint32_t)device >= (uint32_t)MCP41100_DEVICE_COUNT) {
 		Mcp41100_RecordStatus(MCP41100_INVALID_DEVICE,
 				MCP41100_NO_SPI_STATUS);
 		return MCP41100_INVALID_DEVICE;
 	}
+
+	g_mcp41100_diag.last_device = (uint32_t)device;
+	g_mcp41100_diag.last_wiper_code = (uint32_t)wiper_code;
 
 	tx_frame[0] = MCP41100_COMMAND_WRITE_WIPER0;
 	tx_frame[1] = wiper_code;
@@ -146,15 +97,18 @@ Mcp41100Status_t Mcp41100_WriteWiper(Mcp41100Device_t device,
 			(uint16_t)sizeof(tx_frame),
 			MCP41100_SPI_TIMEOUT_MS);
 
-	status = Mcp41100_MapSpiStatus(spi_status);
-
-	Mcp41100_RecordStatus(status, (uint32_t)spi_status);
-
-	if (status == MCP41100_OK) {
-		g_mcp41100_diag.write_count++;
+	if (spi_status != SPI_BUS_OK) {
+		Mcp41100_RecordStatus(MCP41100_TRANSPORT_ERROR,
+				(uint32_t)spi_status);
+		return MCP41100_TRANSPORT_ERROR;
 	}
 
-	return status;
+	/*
+	 * Count a write frame transmitted by STM32 without SPI transport failure.
+	 * This is not a hardware readback confirmation from the MCP41100.
+	 */
+	Mcp41100_RecordStatus(MCP41100_FRAME_SENT, (uint32_t)spi_status);
+	return MCP41100_FRAME_SENT;
 }
 
 void Mcp41100_GetDiagnostics(Mcp41100Diagnostics_t *out)

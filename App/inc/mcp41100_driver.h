@@ -31,24 +31,18 @@ typedef enum {
 } Mcp41100Device_t;
 
 /*
- * Driver-level status for MCP41100 operations.
+ * Driver-level status for MCP41100 write-frame operations.
  *
- * The driver maps lower-level SpiBusStatus_t values into MCP41100-specific
- * statuses. Upper layers must not depend on HAL or raw SPI bus internals.
+ * MCP41100_FRAME_SENT means the STM32 transmitted the write frame without a
+ * transport failure. The MCP41100 has no readback path in this topology, so
+ * this status does not confirm physical wiper position or analog gain.
  */
 typedef enum {
-	MCP41100_OK = 0,
+	MCP41100_FRAME_SENT = 0,
 	MCP41100_INVALID_DEVICE,
 	MCP41100_INVALID_ARG,
-	MCP41100_SPI_INVALID_DEVICE,
-	MCP41100_SPI_INVALID_ARG,
-	MCP41100_SPI_MUTEX_TIMEOUT,
-	MCP41100_SPI_ISR_CONTEXT,
-	MCP41100_SPI_TIMEOUT,
-	MCP41100_SPI_HAL_ERROR,
-	MCP41100_INTERNAL_ERROR,
+	MCP41100_TRANSPORT_ERROR,
 } Mcp41100Status_t;
-
 
 /*
  * MCP41100 driver diagnostics.
@@ -58,18 +52,15 @@ typedef enum {
  * as hardware-confirmed wiper state.
  */
 typedef struct {
-	uint32_t write_count;
+	uint32_t write_request_count;
+	uint32_t frame_sent_count;
 	uint32_t invalid_device_count;
 	uint32_t invalid_arg_count;
-	uint32_t spi_invalid_device_count;
-	uint32_t spi_invalid_arg_count;
-	uint32_t spi_mutex_timeout_count;
-	uint32_t spi_isr_context_count;
-	uint32_t spi_timeout_count;
-	uint32_t spi_hal_error_count;
-	uint32_t internal_error_count;
+	uint32_t transport_error_count;
 	uint32_t last_status;
 	uint32_t last_spi_status;
+	uint32_t last_device;
+	uint32_t last_wiper_code;
 } Mcp41100Diagnostics_t;
 
 /*

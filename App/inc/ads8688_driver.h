@@ -34,22 +34,16 @@ typedef enum {
 /*
  * Driver-level status for ADS8688 operations.
  *
- * The driver maps lower-level SpiBusStatus_t values into ADS8688-specific
- * statuses. Upper layers must not depend on HAL or raw SPI bus internals.
+ * ADS8688_OK means the implemented software checks passed. Production
+ * acceptance still requires hardware validation of SPI mode, timing, MISO
+ * behavior and analog raw values.
  */
 typedef enum {
 	ADS8688_OK = 0,
 	ADS8688_INVALID_CHANNEL,
 	ADS8688_INVALID_ARG,
-	ADS8688_SPI_INVALID_DEVICE,
-	ADS8688_SPI_INVALID_ARG,
-	ADS8688_SPI_MUTEX_TIMEOUT,
-	ADS8688_SPI_ISR_CONTEXT,
-	ADS8688_SPI_TIMEOUT,
-	ADS8688_SPI_HAL_ERROR,
-	ADS8688_SEQUENCE_UNVALIDATED,
-	ADS8688_PROTOCOL_ERROR,
-	ADS8688_INTERNAL_ERROR
+	ADS8688_TRANSPORT_ERROR,
+	ADS8688_PROTOCOL_ERROR
 } Ads8688Status_t;
 
 /*
@@ -62,19 +56,13 @@ typedef struct {
 	uint32_t read_count;
 	uint32_t invalid_channel_count;
 	uint32_t invalid_arg_count;
-	uint32_t spi_invalid_device_count;
-	uint32_t spi_invalid_arg_count;
-	uint32_t spi_mutex_timeout_count;
-	uint32_t spi_isr_context_count;
-	uint32_t spi_timeout_count;
-	uint32_t spi_hal_error_count;
-	uint32_t sequence_unvalidated_count;
+	uint32_t transport_error_count;
 	uint32_t protocol_error_count;
-	uint32_t internal_error_count;
 	uint32_t last_status;
 	uint32_t last_spi_status;
 	uint32_t last_channel;
 	uint32_t last_command;
+	uint32_t last_response_frame;
 	uint32_t last_raw;
 } Ads8688Diagnostics_t;
 
@@ -87,7 +75,7 @@ typedef struct {
 Ads8688Status_t Ads8688_ReadChannel(Ads8688Channel_t channel, uint16_t *raw);
 
 /*
- * Copy current driver diag ller-provided storage.
+ * Copy current driver diagnostics into caller-provided storage.
  *
  * If out is NULL, the driver records an invalid argument event and returns.
  */

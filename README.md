@@ -261,8 +261,9 @@ Immediate next engineering tasks:
 
 - confirm `ADC_RST` and `STB` active levels on hardware
 - implement GPIO helpers for ADC reset, CAN standby and status LEDs
+- bench-validate ADS8688 readout code with hardware validation still open
 - integrate MCP/ADS diagnostics into `F007 GET_STATUS`
-- continue ADS8688 status mapping while keeping production readout disabled
+- CAN bench-test `PHOTOMETER_GET_WAVELENGTHS`
 - define photometer DATA packing and calibration RAM model
 
 Hardware-dependent validation still required:

@@ -164,20 +164,14 @@ static const Mcp41100Device_t s_mcp_by_channel[PHOTOMETER_CHANNEL_COUNT] = {
 static uint16_t Photometer_MapMcpStatusToNack(Mcp41100Status_t status)
 {
     switch (status) {
-    case MCP41100_OK:
+    case MCP41100_FRAME_SENT:
         return CAN_ERR_NONE;
 
-    case MCP41100_SPI_INVALID_DEVICE:
-    case MCP41100_SPI_INVALID_ARG:
-    case MCP41100_SPI_MUTEX_TIMEOUT:
-    case MCP41100_SPI_ISR_CONTEXT:
-    case MCP41100_SPI_TIMEOUT:
-    case MCP41100_SPI_HAL_ERROR:
+    case MCP41100_TRANSPORT_ERROR:
         return CAN_ERR_PHOT_SPI_ERROR;
 
     case MCP41100_INVALID_DEVICE:
     case MCP41100_INVALID_ARG:
-    case MCP41100_INTERNAL_ERROR:
     default:
         return CAN_ERR_PHOT_MCP_ERROR;
     }
@@ -203,7 +197,7 @@ static bool Photometer_ApplyGainMask(uint8_t wavelength_mask)
         Mcp41100Status_t status =
                 Mcp41100_WriteWiper(s_mcp_by_channel[i], s_photometer.gain_code[i]);
 
-        if (status == MCP41100_OK) {
+        if (status == MCP41100_FRAME_SENT) {
             s_photometer.mcp_error_mask &= (uint8_t)~bit;
             continue;
         }
