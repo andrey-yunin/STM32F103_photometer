@@ -14,8 +14,8 @@
 /*
  * Photometer domain status snapshot for service diagnostics.
  *
- * The dispatcher may read this snapshot for F007 GET_STATUS, but it must not
- * modify photometer runtime state directly.
+ * The snapshot is kept for future service/debug diagnostics. The common F007
+ * health contract does not expose photometer domain internals.
  */
 typedef struct {
 	uint8_t state;

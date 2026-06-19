@@ -14,19 +14,11 @@
 #include "can_protocol.h"
 #include "cmsis_os.h"
 #include "main.h"
-#include "ads8688_driver.h"
-#include "mcp41100_driver.h"
 #include "tasks/task_can_handler.h"
 
 #include <string.h>
 
-#define DISPATCHER_COMMON_STATUS_METRIC_COUNT       18U
-#define DISPATCHER_PHOTOMETER_FIXED_METRIC_COUNT    19U
-#define DISPATCHER_PHOTOMETER_CHANNEL_METRIC_COUNT  (PHOTOMETER_CHANNEL_COUNT * 2U)
-#define DISPATCHER_STATUS_METRIC_COUNT              \
-        (DISPATCHER_COMMON_STATUS_METRIC_COUNT +      \
-         DISPATCHER_PHOTOMETER_FIXED_METRIC_COUNT +   \
-         DISPATCHER_PHOTOMETER_CHANNEL_METRIC_COUNT)
+#define DISPATCHER_STATUS_METRIC_COUNT  18U
 
 #define DISPATCHER_WAIT_MS    100U
 #define DISPATCHER_UID_LEN    12U
@@ -138,8 +130,8 @@ static void Dispatcher_SendStatusMetric(uint16_t cmd_code,
 /*
  * Send one F007 metric and advance the DATA sequence.
  *
- * The EOT bit is set only on the last metric frame in the whole status
- * response, including common and photometer-domain metrics.
+ * F007 is the common executor/CAN health contract for all executors. Photometer
+ * domain internals belong to command responses or a future service/debug API.
  */
 static void Dispatcher_SendStatusMetricNext(uint16_t cmd_code,
 		uint8_t *sequence_index,
@@ -210,18 +202,12 @@ static void Dispatcher_SendUid(uint16_t cmd_code)
 static void Dispatcher_SendStatus(uint16_t cmd_code)
 {
 	CanDiagnostics_t diag;
-	PhotometerStatusSnapshot_t photometer;
-	Mcp41100Diagnostics_t mcp;
-	Ads8688Diagnostics_t ads;
 	uint8_t seq = 0U;
 
 	/*
 	 * Snapshot once so all metric DATA frames describe one diagnostics state.
 	 */
 	CAN_Diagnostics_GetSnapshot(&diag);
-	Photometer_GetStatusSnapshot(&photometer);
-	Mcp41100_GetDiagnostics(&mcp);
-	Ads8688_GetDiagnostics(&ads);
 
 	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_RX_TOTAL, diag.rx_total);
 	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_TX_TOTAL, diag.tx_total);
@@ -241,43 +227,6 @@ static void Dispatcher_SendStatus(uint16_t cmd_code)
 	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_LAST_HAL_ERROR, diag.last_hal_error);
 	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_LAST_ESR, diag.last_esr);
 	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_APP_QUEUE_OVERFLOW, diag.app_queue_overflow);
-
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_STATE, photometer.state);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_LAST_SCAN_STATUS, photometer.last_scan_status);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_LAST_CAL_STATUS, photometer.last_calibration_status);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_LAST_EXECUTOR_NACK, photometer.last_executor_nack);
-
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_SUPPORTED_WL_MASK, photometer.supported_wavelength_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_CAL_VALID_MASK, photometer.calibration_valid_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_CAL_RECOMMENDED_MASK,
-			photometer.calibration_recommended_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_CAL_REQUIRED_MASK, photometer.calibration_required_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_CAL_FAILED_MASK, photometer.calibration_failed_mask);
-
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_ADC_UNDERFLOW_MASK, photometer.adc_underflow_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_ADC_OVERFLOW_MASK, photometer.adc_overflow_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_GAIN_LIMIT_MASK, photometer.gain_limit_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_MCP_ERROR_MASK, photometer.mcp_error_mask);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_ADC_ERROR_MASK, photometer.adc_error_mask);
-
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_SCAN_COUNT, photometer.scan_count);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_CAL_COUNT, photometer.calibration_count);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_CAL_FAIL_COUNT, photometer.calibration_fail_count);
-
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_LAST_MCP_STATUS, mcp.last_status);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_PHOTOMETER_LAST_ADC_STATUS, ads.last_status);
-
-	for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
-		Dispatcher_SendStatusMetricNext(cmd_code, &seq,
-				(uint16_t)(CAN_STATUS_PHOTOMETER_LAST_ADC_RAW_BASE + i),
-				photometer.last_adc_raw[i]);
-	}
-
-	for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
-		Dispatcher_SendStatusMetricNext(cmd_code, &seq,
-				(uint16_t)(CAN_STATUS_PHOTOMETER_GAIN_CODE_BASE + i),
-				photometer.gain_code[i]);
-	}
 
 	CAN_SendDone(cmd_code, PHOTOMETER_ID_DEFAULT);
 }

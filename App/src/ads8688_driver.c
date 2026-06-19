@@ -144,7 +144,7 @@ static bool Ads8688_IsDefaultSdoFrame(uint32_t response_frame)
 /*
  * Copy ADS8688 diagnostics using a short critical section.
  *
- * The snapshot is intended for future F007 domain metrics and service tools.
+ * The snapshot is intended for future service/debug tools.
  */
 void Ads8688_GetDiagnostics(Ads8688Diagnostics_t *out)
 {

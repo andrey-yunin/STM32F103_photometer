@@ -44,7 +44,7 @@ typedef enum {
 } SpiBusStatus_t;
 
 /*
- * Diagnostics for later GET_STATUS domain metrics.
+ * Diagnostics for future service/debug tools.
  */
 typedef struct {
 	uint32_t tx_count;
