@@ -44,7 +44,9 @@ typedef enum {
 } SpiBusStatus_t;
 
 /*
- * Diagnostics for future service/debug tools.
+ * Driver-local counters reserved for bench support and future read-only
+ * engineering diagnostics. They are not protocol-visible today and must not be
+ * exposed as common F007 metrics.
  */
 typedef struct {
 	uint32_t tx_count;
@@ -83,6 +85,9 @@ SpiBusStatus_t SpiBus_TransmitReceive(SpiBusDevice_t device,
 
 /*
  * Copy SPI bus diagnostics into caller-provided storage.
+ *
+ * No protocol command currently calls this API. Future F020/F021 diagnostics
+ * may use it only through advertised read-only engineering blocks.
  */
 void SpiBus_GetDiagnostics(SpiBusDiagnostics_t *out);
 

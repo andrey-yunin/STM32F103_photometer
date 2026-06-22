@@ -48,7 +48,9 @@ static const SpiBusCs_t g_spi_bus_cs[SPI_BUS_DEVICE_COUNT] = {
 /*
  * SPI bus diagnostic counters.
  * They are kept in this layer because they describe shared bus discipline,
- * not ADS8688 or MCP protocol behavior.
+ * not ADS8688 or MCP protocol behavior. These counters are firmware-local
+ * until a future read-only F020/F021 diagnostic block explicitly advertises
+ * them; they are not part of F007 GET_STATUS.
  */
 static volatile SpiBusDiagnostics_t g_spi_bus_diag;
 
@@ -284,6 +286,7 @@ SpiBusStatus_t SpiBus_TransmitReceive(SpiBusDevice_t device,
 /*
  * Copy SPI bus diagnostics into caller-provided storage.
  * The snapshot is protected from interrupt updates by a short critical section.
+ * This API is not protocol-visible in the current firmware.
  */
 void SpiBus_GetDiagnostics(SpiBusDiagnostics_t *out)
 {

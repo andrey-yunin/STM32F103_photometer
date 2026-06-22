@@ -42,7 +42,10 @@ static const uint16_t s_ads8688_manual_channel_command[ADS8688_CHANNEL_COUNT] = 
  * ADS8688 driver diagnostics.
  *
  * These counters belong to the ADC boundary driver only. Photometer domain
- * status and wavelength masks are handled above this layer.
+ * status and wavelength masks are handled above this layer. They remain
+ * firmware-local until a future read-only F020/F021 diagnostic block explicitly
+ * advertises them; they are not part of F007 GET_STATUS and do not prove
+ * physical ADS8688 hardware validation.
  */
 static volatile Ads8688Diagnostics_t g_ads8688_diag;
 
@@ -144,7 +147,8 @@ static bool Ads8688_IsDefaultSdoFrame(uint32_t response_frame)
 /*
  * Copy ADS8688 diagnostics using a short critical section.
  *
- * The snapshot is intended for future service/debug tools.
+ * No protocol command currently calls this API. Future F020/F021 diagnostics
+ * may use it only through advertised read-only engineering blocks.
  */
 void Ads8688_GetDiagnostics(Ads8688Diagnostics_t *out)
 {

@@ -47,9 +47,11 @@ typedef enum {
 /*
  * MCP41100 driver diagnostics.
  *
- * Shadowed write counts are firmware-side facts only. MCP41100 in this
- * topology has no readback path, so these counters must not be interpreted
- * as hardware-confirmed wiper state.
+ * Driver-local counters reserved for bench support and future read-only
+ * engineering diagnostics. They are not protocol-visible today and are not
+ * common F007 metrics. Shadowed write counts are firmware-side facts only:
+ * MCP41100 in this topology has no readback path, so these counters must not
+ * be interpreted as hardware-confirmed wiper state.
  */
 typedef struct {
 	uint32_t write_request_count;
@@ -75,7 +77,9 @@ Mcp41100Status_t Mcp41100_WriteWiper(Mcp41100Device_t device,
 /*
  * Copy current driver diagnostics into caller-provided storage.
  *
- * If out is NULL, the driver records an invalid argument event and returns.
+ * No protocol command currently calls this API. Future F020/F021 diagnostics
+ * may use it only through advertised read-only engineering blocks. If out is
+ * NULL, the driver records an invalid argument event and returns.
  */
 void Mcp41100_GetDiagnostics(Mcp41100Diagnostics_t *out);
 

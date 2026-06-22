@@ -49,8 +49,11 @@ typedef enum {
 /*
  * ADS8688 driver diagnostics.
  *
- * These counters describe driver/API/SPI behavior only. A successful SPI
- * transaction is not yet a metrological validation of the ADC reading.
+ * Driver-local counters reserved for bench support and future read-only
+ * engineering diagnostics. They are not protocol-visible today, are not common
+ * F007 metrics, and do not prove physical ADS8688 hardware validation. A
+ * successful SPI transaction is not yet a metrological validation of the ADC
+ * reading.
  */
 typedef struct {
 	uint32_t read_count;
@@ -77,7 +80,9 @@ Ads8688Status_t Ads8688_ReadChannel(Ads8688Channel_t channel, uint16_t *raw);
 /*
  * Copy current driver diagnostics into caller-provided storage.
  *
- * If out is NULL, the driver records an invalid argument event and returns.
+ * No protocol command currently calls this API. Future F020/F021 diagnostics
+ * may use it only through advertised read-only engineering blocks. If out is
+ * NULL, the driver records an invalid argument event and returns.
  */
 void Ads8688_GetDiagnostics(Ads8688Diagnostics_t *out);
 

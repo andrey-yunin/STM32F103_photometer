@@ -34,6 +34,13 @@ static const SpiBusDevice_t g_mcp41100_spi_devices[MCP41100_DEVICE_COUNT] = {
 	[MCP41100_DEVICE_7] = SPI_BUS_DEVICE_MCP_7,
 };
 
+/*
+ * MCP41100 driver diagnostic counters.
+ *
+ * These counters are firmware-local until a future read-only F020/F021
+ * diagnostic block explicitly advertises them. They are not part of F007
+ * GET_STATUS and do not prove hardware-confirmed wiper position.
+ */
 static volatile Mcp41100Diagnostics_t g_mcp41100_diag;
 
 /*
@@ -111,6 +118,12 @@ Mcp41100Status_t Mcp41100_WriteWiper(Mcp41100Device_t device,
 	return MCP41100_FRAME_SENT;
 }
 
+/*
+ * Copy MCP41100 diagnostics into caller-provided storage.
+ *
+ * No protocol command currently calls this API. Future F020/F021 diagnostics
+ * may use it only through advertised read-only engineering blocks.
+ */
 void Mcp41100_GetDiagnostics(Mcp41100Diagnostics_t *out)
 {
 	uint32_t primask;

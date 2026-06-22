@@ -13,6 +13,8 @@
 #include "cmsis_os.h"
 #include "mcp41100_driver.h"
 #include "ads8688_driver.h"
+#include "tasks/task_watchdog.h"
+
 #include <string.h>
 
 #define PHOTOMETER_MCP_SETTLE_MS             2U
@@ -23,12 +25,18 @@
 #define PHOTOMETER_ADC_HIGH_WARN_RAW         57343U
 #define PHOTOMETER_ADC_HIGH_FAULT_RAW        63487U
 
+#define PHOTOMETER_ADS_STARTUP_READY_DELAY_MS  20U
+
 /*
  * Photometer controller runtime state.
  *
- * Owner: task_photometer only.
- * Dispatcher does not write this state; it only queues PhotometerCommand_t.
- * MCP/ADC/GPIO drivers do not know about this state.
+ * Owner: task_photometer only. Dispatcher does not write this state; it only
+ * queues PhotometerCommand_t. MCP/ADC/GPIO drivers do not know about this
+ * state.
+ *
+ * A read-only copy may be exposed later through advertised F020/F021
+ * engineering diagnostic blocks, but this structure itself is not protocol
+ * visible and must not be routed into F007 GET_STATUS.
  */
 typedef struct {
 	bool busy;
@@ -62,10 +70,13 @@ typedef struct {
 static PhotometerRuntimeState_t s_photometer;
 
 /*
- * Copy photometer runtime status for service diagnostics.
+ * Copy photometer runtime state for future read-only engineering diagnostics.
  *
- * The photometer task owns s_photometer. This snapshot API gives other tasks a
- * read-only view without exposing direct write access to the runtime state.
+ * No protocol command currently calls this API, and no
+ * CAN_DIAG_BLOCK_PHOTOMETER_* selector is advertised today. The API is kept as
+ * an internal snapshot boundary so future F020/F021 diagnostics can read
+ * task-owned state without exposing write access. It must not be routed into
+ * the common F007 GET_STATUS metrics.
  */
 void Photometer_GetStatusSnapshot(PhotometerStatusSnapshot_t *out)
 {
@@ -511,12 +522,16 @@ static void Photometer_HandleScan(const PhotometerCommand_t *command)
 		return;
 	}
 
+	AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
+
 	/*
 	 * Allow the digital potentiometer and optical frontend to settle before ADC
 	 * readout. These delays are finite and owned by the photometer executor.
 	 */
 	osDelay(PHOTOMETER_MCP_SETTLE_MS);
+	AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
 	osDelay(PHOTOMETER_OPTICAL_SETTLE_MS);
+	AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
 
 	for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
 		uint8_t bit = (uint8_t)(1U << i);
@@ -542,6 +557,7 @@ static void Photometer_HandleScan(const PhotometerCommand_t *command)
 
 		s_photometer.last_adc_raw[i] = raw;
 		s_photometer.adc_error_mask &= (uint8_t)~bit;
+		AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
 
 		if (!Photometer_EvaluateRaw(i, raw, &scan_status, &nack)) {
 			Photometer_FinishScanFailure(command,
@@ -594,11 +610,20 @@ void app_start_task_photometer(void *argument)
 	 */
 	(void)Photometer_ApplyGainMask(s_photometer.supported_wavelength_mask);
 
+	/*
+	 * ADS8688 internal reference startup / PWR_DN recovery guard.
+	 * RST/PD is not pulsed by firmware; ADC_RST stays HIGH.
+	 */
+	osDelay(PHOTOMETER_ADS_STARTUP_READY_DELAY_MS);
+
 	PhotometerCommand_t command;
 
 	(void)argument;
 
 	for (;;) {
+
+		AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
+
 		if (osMessageQueueGet(photometer_queueHandle, &command, NULL, 100U) == osOK) {
 			/*
 			 * Photometer domain command handling.

@@ -13,6 +13,7 @@
 #include "can_protocol.h"
 #include "cmsis_os.h"
 #include "main.h"
+#include "tasks/task_watchdog.h"
 
 #include <string.h>
 
@@ -267,6 +268,8 @@ void app_start_task_can_handler(void *argument)
         uint32_t flags = osThreadFlagsWait(FLAG_CAN_RX | FLAG_CAN_TX,
                                            osFlagsWaitAny,
                                            CAN_TASK_WAIT_MS);
+
+        AppWatchdog_Heartbeat(APP_WDG_CLIENT_CAN);
 
         if ((flags & osFlagsError) != 0U) {
             continue;

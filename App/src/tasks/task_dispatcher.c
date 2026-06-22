@@ -15,7 +15,7 @@
 #include "cmsis_os.h"
 #include "main.h"
 #include "tasks/task_can_handler.h"
-
+#include "tasks/task_watchdog.h"
 #include <string.h>
 
 #define DISPATCHER_STATUS_METRIC_COUNT  18U
@@ -375,11 +375,13 @@ void app_start_task_dispatcher(void *argument)
 {
     ParsedCanCommand_t parsed;
 
-    (void)argument;
+	(void)argument;
 
-    for (;;) {
-        if (osMessageQueueGet(dispatcher_queueHandle, &parsed, NULL, DISPATCHER_WAIT_MS) != osOK) {
-            continue;
+	for (;;) {
+		AppWatchdog_Heartbeat(APP_WDG_CLIENT_DISPATCHER);
+
+		if (osMessageQueueGet(dispatcher_queueHandle, &parsed, NULL, DISPATCHER_WAIT_MS) != osOK) {
+			continue;
         }
 
         /*

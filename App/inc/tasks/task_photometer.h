@@ -12,10 +12,12 @@
 #include <stdint.h>
 
 /*
- * Photometer domain status snapshot for service diagnostics.
+ * Photometer runtime snapshot type.
  *
- * The snapshot is kept for future service/debug diagnostics. The common F007
- * health contract does not expose photometer domain internals.
+ * Reserved for future optional read-only engineering diagnostics described by
+ * dds240_global_config.h as CAN_CMD_SRV_GET_DIAG_CAPS / GET_DIAG_BLOCK and
+ * CAN_DIAG_BLOCK_PHOTOMETER_* selectors. Current firmware does not advertise
+ * or route those blocks. This snapshot is not part of F007 GET_STATUS.
  */
 typedef struct {
 	uint8_t state;
