@@ -38,7 +38,22 @@ static bool Dispatcher_IsPhotometerCommand(uint16_t cmd_code)
 {
     return (cmd_code == CAN_CMD_PHOTOMETER_SCAN) ||
             (cmd_code == CAN_CMD_PHOTOMETER_CALIBRATE) ||
-            (cmd_code == CAN_CMD_PHOTOMETER_GET_WAVELENGTHS);
+            (cmd_code == CAN_CMD_PHOTOMETER_GET_WAVELENGTH);
+}
+
+static bool Dispatcher_IsZeroFilled(const uint8_t *data, uint8_t len)
+{
+    if (data == NULL) {
+        return false;
+    }
+
+    for (uint8_t i = 0U; i < len; i++) {
+        if (data[i] != 0U) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 static bool Dispatcher_IsDirectCommand(const ParsedCanCommand_t *parsed)
@@ -305,13 +320,13 @@ static void Dispatcher_RoutePhotometerCommand(const ParsedCanCommand_t *parsed)
     memset(&command, 0, sizeof(command));
 
     /*
-     * Validate executor-local photometer id.
-     *
-     * Current hardware baseline has one photometer unit on this board, so only
-     * PHOTOMETER_ID_DEFAULT is accepted.
+     * Validate executor-local wavelength channel.
+     * The board itself is selected by CAN NodeID 0x50; payload byte 2 selects
+     * the photometer wavelength resource according to the ecosystem rule used
+     * by other executors for motor/pump/sensor channels.
      */
 
-    if (parsed->device_id != PHOTOMETER_ID_DEFAULT) {
+    if (parsed->device_id >= PHOTOMETER_CHANNEL_COUNT) {
         CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_DEVICE_ID);
         return;
     }
@@ -324,33 +339,36 @@ static void Dispatcher_RoutePhotometerCommand(const ParsedCanCommand_t *parsed)
      */
 
     command.cmd_code = parsed->cmd_code;
-    command.photometer_id = parsed->device_id;
+    command.wavelength_channel = parsed->device_id;
 
     switch (parsed->cmd_code) {
         case CAN_CMD_PHOTOMETER_SCAN:
-            command.wavelength_mask = parsed->data[0];
             command.data_len = 0U;
 
-            if (command.wavelength_mask == 0U) {
+            if (!Dispatcher_IsZeroFilled(parsed->data, parsed->data_len)) {
                 CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_PARAM);
                 return;
             }
             break;
 
         case CAN_CMD_PHOTOMETER_CALIBRATE:
-            command.flags = parsed->data[0];           /* calibration_type */
-            command.wavelength_mask = parsed->data[1];
+            command.calibration_type = parsed->data[0];
             command.data_len = 0U;
 
-            if (command.wavelength_mask == 0U) {
+            if ((parsed->data_len < 1U) ||
+                    (command.calibration_type > 1U) ||
+                    !Dispatcher_IsZeroFilled(&parsed->data[1], (uint8_t)(parsed->data_len - 1U))) {
                 CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_PARAM);
                 return;
             }
             break;
 
-        case CAN_CMD_PHOTOMETER_GET_WAVELENGTHS:
-            command.wavelength_mask = 0U;
+        case CAN_CMD_PHOTOMETER_GET_WAVELENGTH:
             command.data_len = 0U;
+            if (!Dispatcher_IsZeroFilled(parsed->data, parsed->data_len)) {
+                CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_PARAM);
+                return;
+            }
             break;
 
         default:

@@ -64,9 +64,20 @@
 /* Photometer low-level commands */
 #define CAN_CMD_PHOTOMETER_SCAN             0x0401U
 #define CAN_CMD_PHOTOMETER_CALIBRATE        0x0402U
-#define CAN_CMD_PHOTOMETER_GET_WAVELENGTHS  0x0403U
+#define CAN_CMD_PHOTOMETER_GET_WAVELENGTH   0x0403U
 
-/* Photometer wavelength mask bits */
+/* Photometer executor-local channels */
+#define CAN_PHOTOMETER_CHANNEL_COUNT        8U
+#define CAN_PHOTOMETER_CHANNEL_340          0U
+#define CAN_PHOTOMETER_CHANNEL_405          1U
+#define CAN_PHOTOMETER_CHANNEL_450          2U
+#define CAN_PHOTOMETER_CHANNEL_510          3U
+#define CAN_PHOTOMETER_CHANNEL_546          4U
+#define CAN_PHOTOMETER_CHANNEL_578          5U
+#define CAN_PHOTOMETER_CHANNEL_630          6U
+#define CAN_PHOTOMETER_CHANNEL_670          7U
+
+/* Host/Conductor wavelength mask bits. Low-level commands use channel id. */
 #define CAN_PHOTOMETER_WL_340_MASK          0x01U
 #define CAN_PHOTOMETER_WL_405_MASK          0x02U
 #define CAN_PHOTOMETER_WL_450_MASK          0x04U
@@ -118,7 +129,7 @@
 #define CAN_PHOTOMETER_CAL_STATUS_LAMP_NOT_STABLE    10U
 #define CAN_PHOTOMETER_CAL_STATUS_TIMEOUT            11U
 
-/* Common NACK error codes */
+/* Common executor NACK namespace: одинаковые значения для всех плат. */
 #define CAN_ERR_NONE                  0x0000U
 #define CAN_ERR_UNKNOWN_CMD           0x0001U
 #define CAN_ERR_INVALID_DEVICE_ID     0x0002U
@@ -127,19 +138,19 @@
 #define CAN_ERR_FLASH_WRITE           0x0005U
 #define CAN_ERR_INVALID_PARAM         0x0006U
 
-/* Photometer-specific NACK extension */
-#define CAN_ERR_PHOT_CALIBRATION_REQUIRED            0x0100U
-#define CAN_ERR_PHOT_ADC_OVER_RANGE                  0x0101U
-#define CAN_ERR_PHOT_ADC_UNDER_RANGE                 0x0102U
-#define CAN_ERR_PHOT_GAIN_LIMIT                      0x0103U
-#define CAN_ERR_PHOT_BAD_REFERENCE                   0x0104U
-#define CAN_ERR_PHOT_LAMP_NOT_STABLE                 0x0105U
-#define CAN_ERR_PHOT_ADC_ERROR                       0x0106U
-#define CAN_ERR_PHOT_MCP_ERROR                       0x0107U
-#define CAN_ERR_PHOT_SPI_ERROR                       0x0108U
-#define CAN_ERR_PHOT_CALIBRATION_FAILED              0x0109U
-#define CAN_ERR_PHOT_UNSUPPORTED_WAVELENGTH          0x010AU
-#define CAN_ERR_PHOT_NOT_READY                       0x010BU
+/* Photometer domain NACK namespace: 0xE500..0xE5FF, Host maps to ERR_PHOT_*. */
+#define CAN_ERR_PHOT_CALIBRATION_REQUIRED            0xE500U
+#define CAN_ERR_PHOT_ADC_OVER_RANGE                  0xE501U
+#define CAN_ERR_PHOT_ADC_UNDER_RANGE                 0xE502U
+#define CAN_ERR_PHOT_GAIN_LIMIT                      0xE503U
+#define CAN_ERR_PHOT_BAD_REFERENCE                   0xE504U
+#define CAN_ERR_PHOT_LAMP_NOT_STABLE                 0xE505U
+#define CAN_ERR_PHOT_ADC_ERROR                       0xE506U
+#define CAN_ERR_PHOT_MCP_ERROR                       0xE507U
+#define CAN_ERR_PHOT_SPI_ERROR                       0xE508U
+#define CAN_ERR_PHOT_CALIBRATION_FAILED              0xE509U
+#define CAN_ERR_PHOT_UNSUPPORTED_WAVELENGTH          0xE50AU
+#define CAN_ERR_PHOT_NOT_READY                       0xE50BU
 
 /* GET_STATUS metric IDs */
 #define CAN_STATUS_RX_TOTAL             0x0001U
@@ -179,7 +190,7 @@
 
 void CAN_SendAck(uint16_t cmd_code);
 void CAN_SendNack(uint16_t cmd_code, uint16_t error_code);
-void CAN_SendDone(uint16_t cmd_code, uint8_t device_id);
+void CAN_SendDone(uint16_t cmd_code, uint8_t target_id);
 void CAN_SendData(uint16_t cmd_code,
                   uint8_t sequence_info,
                   const uint8_t *data,

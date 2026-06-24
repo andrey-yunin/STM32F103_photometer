@@ -168,41 +168,29 @@ static void Photometer_WriteLe16(uint8_t *data, uint16_t value)
 	data[1] = (uint8_t)((value >> 8) & 0xFFU);
 }
 
-static void Photometer_HandleGetWavelengths(const PhotometerCommand_t *command)
+static void Photometer_HandleGetWavelength(const PhotometerCommand_t *command)
 {
-	uint16_t wavelengths[PHOTOMETER_CHANNEL_COUNT];
-	uint8_t count = 0U;
+	uint8_t channel = command->wavelength_channel;
+	uint8_t bit = (uint8_t)(1U << channel);
+	uint8_t data[CAN_DATA_PAYLOAD_MAX] = {0};
 
 	/*
-	 * Low-level 0x0403 returns supported wavelength values in canonical channel
-	 * order. Conductor converts this into the Host-level count + UINT16[] model.
+	 * Low-level 0x0403 is channel-based. Host-level 0x6300 remains plural; the
+	 * Conductor queries channels 0..7 and aggregates the Host response.
 	 */
-	for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
-		if ((s_photometer.supported_wavelength_mask & (1U << i)) != 0U) {
-			wavelengths[count++] = s_wavelength_nm[i];
-		}
+	if ((s_photometer.supported_wavelength_mask & bit) == 0U) {
+		CAN_SendNack(command->cmd_code, CAN_ERR_PHOT_UNSUPPORTED_WAVELENGTH);
+		return;
 	}
 
-	/*
-	 * DATA payload has 6 command-defined bytes, so one frame carries up to
-	 * three UINT16 wavelength values.
-	 */
-	for (uint8_t sent = 0U, seq = 0U; sent < count; seq++) {
-		uint8_t data[CAN_DATA_PAYLOAD_MAX] = {0};
-		uint8_t values_in_frame = 0U;
+	data[0] = channel;
+	Photometer_WriteLe16(&data[1], s_wavelength_nm[channel]);
 
-		while ((values_in_frame < 3U) && (sent < count)) {
-			Photometer_WriteLe16(&data[values_in_frame * 2U], wavelengths[sent]);
-			values_in_frame++;
-			sent++;
-		}
-
-		CAN_SendData(command->cmd_code,
-				Photometer_MakeSequence(seq, sent >= count),
-				data,
-				sizeof(data));
-	}
-	CAN_SendDone(command->cmd_code, command->photometer_id);
+	CAN_SendData(command->cmd_code,
+			Photometer_MakeSequence(0U, true),
+			data,
+			sizeof(data));
+	CAN_SendDone(command->cmd_code, channel);
 }
 
 /*
@@ -326,21 +314,6 @@ static uint16_t Photometer_MapAdsStatusToNack(Ads8688Status_t status)
 }
 
 /*
- * Count selected wavelength channels in canonical channel order.
- */
-static uint8_t Photometer_CountSelectedChannels(uint8_t wavelength_mask)
-{
-	uint8_t count = 0U;
-
-	for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
-		if ((wavelength_mask & (uint8_t)(1U << i)) != 0U) {
-			count++;
-		}
-	}
-	return count;
-}
-
-/*
  * Finish a failed scan transaction.
  *
  * A scan failure is terminal: after NACK the executor must not send DATA or DONE
@@ -425,44 +398,23 @@ static bool Photometer_EvaluateRaw(uint8_t channel,
 }
 
 /*
- * Send scan raw values in the low-level photometer DATA packing.
- *
- * Only requested wavelengths are sent. Values are serialized in canonical
- * wavelength-channel order, up to three UINT16 little-endian values per frame.
+ * Send one scan result in the low-level photometer DATA packing.
+ * Host mask aggregation belongs to the Conductor, not to this executor task.
  */
 static void Photometer_SendScanData(const PhotometerCommand_t *command,
-		uint8_t wavelength_mask)
+		uint8_t channel,
+		uint8_t scan_status)
 {
-	uint8_t total = Photometer_CountSelectedChannels(wavelength_mask);
-	uint8_t sent = 0U;
-	uint8_t seq = 0U;
-	uint8_t channel = 0U;
+	uint8_t data[CAN_DATA_PAYLOAD_MAX] = {0};
 
-	while (sent < total) {
-		uint8_t data[CAN_DATA_PAYLOAD_MAX] = {0};
-		uint8_t values_in_frame = 0U;
+	data[0] = channel;
+	data[1] = scan_status;
+	Photometer_WriteLe16(&data[2], s_photometer.last_adc_raw[channel]);
 
-		while ((values_in_frame < 3U) &&
-				(sent < total) &&
-				(channel < PHOTOMETER_CHANNEL_COUNT)) {
-			uint8_t bit = (uint8_t)(1U << channel);
-
-			if ((wavelength_mask & bit) != 0U) {
-				Photometer_WriteLe16(&data[values_in_frame * 2U],
-						s_photometer.last_adc_raw[channel]);
-				values_in_frame++;
-				sent++;
-			}
-
-			channel++;
-		}
-
-		CAN_SendData(command->cmd_code,
-				Photometer_MakeSequence(seq, sent >= total),
-				data,
-				sizeof(data));
-		seq++;
-	}
+	CAN_SendData(command->cmd_code,
+			Photometer_MakeSequence(0U, true),
+			data,
+			sizeof(data));
 }
 
 /*
@@ -474,13 +426,12 @@ static void Photometer_SendScanData(const PhotometerCommand_t *command,
  */
 static void Photometer_HandleScan(const PhotometerCommand_t *command)
 {
-	uint8_t requested_mask = command->wavelength_mask;
-	uint8_t unsupported_mask =
-			(uint8_t)(requested_mask & (uint8_t)~s_photometer.supported_wavelength_mask);
+	uint8_t channel = command->wavelength_channel;
+	uint8_t requested_mask = (uint8_t)(1U << channel);
 	uint8_t scan_status = CAN_PHOTOMETER_SCAN_STATUS_OK;
 	uint16_t nack = CAN_ERR_NONE;
 
-	if ((requested_mask == 0U) || (unsupported_mask != 0U)) {
+	if ((s_photometer.supported_wavelength_mask & requested_mask) == 0U) {
 		Photometer_FinishScanFailure(command,
 				CAN_PHOTOMETER_SCAN_STATUS_INVALID_WL_MASK,
 				CAN_ERR_PHOT_UNSUPPORTED_WAVELENGTH,
@@ -533,39 +484,31 @@ static void Photometer_HandleScan(const PhotometerCommand_t *command)
 	osDelay(PHOTOMETER_OPTICAL_SETTLE_MS);
 	AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
 
-	for (uint8_t i = 0U; i < PHOTOMETER_CHANNEL_COUNT; i++) {
-		uint8_t bit = (uint8_t)(1U << i);
-		uint16_t raw = 0U;
+	uint16_t raw = 0U;
+	Ads8688Status_t ads_status =
+			Ads8688_ReadChannel(s_ads_by_channel[channel], &raw);
 
-		if ((requested_mask & bit) == 0U) {
-			continue;
-		}
+	if (ads_status != ADS8688_OK) {
+		s_photometer.last_adc_raw[channel] = 0U;
+		s_photometer.adc_error_mask |= requested_mask;
 
-		Ads8688Status_t ads_status =
-				Ads8688_ReadChannel(s_ads_by_channel[i], &raw);
+		Photometer_FinishScanFailure(command,
+				CAN_PHOTOMETER_SCAN_STATUS_ADC_ERROR,
+				Photometer_MapAdsStatusToNack(ads_status),
+				CAN_PHOTOMETER_STATE_FAULT);
+		return;
+	}
 
-		if (ads_status != ADS8688_OK) {
-			s_photometer.last_adc_raw[i] = 0U;
-			s_photometer.adc_error_mask |= bit;
+	s_photometer.last_adc_raw[channel] = raw;
+	s_photometer.adc_error_mask &= (uint8_t)~requested_mask;
+	AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
 
-			Photometer_FinishScanFailure(command,
-					CAN_PHOTOMETER_SCAN_STATUS_ADC_ERROR,
-					Photometer_MapAdsStatusToNack(ads_status),
-					CAN_PHOTOMETER_STATE_FAULT);
-			return;
-		}
-
-		s_photometer.last_adc_raw[i] = raw;
-		s_photometer.adc_error_mask &= (uint8_t)~bit;
-		AppWatchdog_Heartbeat(APP_WDG_CLIENT_PHOTOMETER);
-
-		if (!Photometer_EvaluateRaw(i, raw, &scan_status, &nack)) {
-			Photometer_FinishScanFailure(command,
-					scan_status,
-					nack,
-					CAN_PHOTOMETER_STATE_NEED_CALIBRATION);
-			return;
-		}
+	if (!Photometer_EvaluateRaw(channel, raw, &scan_status, &nack)) {
+		Photometer_FinishScanFailure(command,
+				scan_status,
+				nack,
+				CAN_PHOTOMETER_STATE_NEED_CALIBRATION);
+		return;
 	}
 
 	/*
@@ -595,8 +538,40 @@ static void Photometer_HandleScan(const PhotometerCommand_t *command)
 	s_photometer.active_cmd_code = 0U;
 	s_photometer.state = CAN_PHOTOMETER_STATE_READY;
 
-	Photometer_SendScanData(command, requested_mask);
-	CAN_SendDone(command->cmd_code, command->photometer_id);
+	Photometer_SendScanData(command, channel, scan_status);
+	CAN_SendDone(command->cmd_code, channel);
+}
+
+static void Photometer_HandleCalibrate(const PhotometerCommand_t *command)
+{
+	uint8_t channel = command->wavelength_channel;
+	uint8_t requested_mask = (uint8_t)(1U << channel);
+
+	if ((s_photometer.supported_wavelength_mask & requested_mask) == 0U) {
+		s_photometer.last_executor_nack = CAN_ERR_PHOT_UNSUPPORTED_WAVELENGTH;
+		CAN_SendNack(command->cmd_code, CAN_ERR_PHOT_UNSUPPORTED_WAVELENGTH);
+		return;
+	}
+
+	if (s_photometer.busy) {
+		s_photometer.last_executor_nack = CAN_ERR_DEVICE_BUSY;
+		CAN_SendNack(command->cmd_code, CAN_ERR_DEVICE_BUSY);
+		return;
+	}
+
+	/*
+	 * Calibration backend is intentionally not faked. The Conductor/Host path
+	 * can exercise domain error mapping without marking calibration valid.
+	 */
+	(void)command->calibration_type;
+	s_photometer.last_calibration_status = CAN_PHOTOMETER_CAL_STATUS_FAILED;
+	s_photometer.last_executor_nack = CAN_ERR_PHOT_CALIBRATION_FAILED;
+	s_photometer.calibration_failed_mask |= requested_mask;
+	s_photometer.calibration_required_mask |= requested_mask;
+	s_photometer.calibration_fail_count++;
+	s_photometer.state = CAN_PHOTOMETER_STATE_NEED_CALIBRATION;
+
+	CAN_SendNack(command->cmd_code, CAN_ERR_PHOT_CALIBRATION_FAILED);
 }
 
 void app_start_task_photometer(void *argument)
@@ -636,8 +611,12 @@ void app_start_task_photometer(void *argument)
 				Photometer_HandleScan(&command);
 				break;
 
-			case CAN_CMD_PHOTOMETER_GET_WAVELENGTHS:
-				Photometer_HandleGetWavelengths(&command);
+			case CAN_CMD_PHOTOMETER_CALIBRATE:
+				Photometer_HandleCalibrate(&command);
+				break;
+
+			case CAN_CMD_PHOTOMETER_GET_WAVELENGTH:
+				Photometer_HandleGetWavelength(&command);
 				break;
 
 			default:

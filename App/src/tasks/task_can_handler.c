@@ -141,9 +141,10 @@ void CAN_SendNack(uint16_t cmd_code, uint16_t error_code)
  * Send command completion.
  *
  * DONE means the low-level executor command reached its defined postcondition.
- * For photometer scan this will be sent only after all DATA frames are queued.
+ * Byte 3 carries the command's executor-local target id. For service commands
+ * this is normally 0; for Photometer domain commands it is wavelength_channel.
  */
-void CAN_SendDone(uint16_t cmd_code, uint8_t device_id)
+void CAN_SendDone(uint16_t cmd_code, uint8_t target_id)
 {
     CanTxFrame_t tx;
     uint8_t src_addr = (uint8_t)AppConfig_GetPerformerID();
@@ -161,7 +162,7 @@ void CAN_SendDone(uint16_t cmd_code, uint8_t device_id)
     tx.data[0] = CAN_SUB_TYPE_DONE;
     tx.data[1] = (uint8_t)(cmd_code & 0xFFU);
     tx.data[2] = (uint8_t)((cmd_code >> 8) & 0xFFU);
-    tx.data[3] = device_id;
+    tx.data[3] = target_id;
 
     CAN_QueueTxFrame(&tx);
 }
@@ -320,7 +321,8 @@ void app_start_task_can_handler(void *argument)
                  * Forward a valid command to Dispatcher.
                  *
                  * Payload bytes 0..1 are low-level command code, byte 2 is
-                 * executor-local device id, bytes 3..7 are command payload.
+                 * executor-local target/channel id, bytes 3..7 are command
+                 * payload.
                  */
                 ParsedCanCommand_t parsed;
                 memset(&parsed, 0, sizeof(parsed));

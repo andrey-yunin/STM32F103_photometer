@@ -38,7 +38,7 @@
 /* CAN Handler -> Dispatcher */
 typedef struct {
     uint16_t cmd_code;              /* Payload bytes 0..1, little-endian */
-    uint8_t  device_id;             /* Payload byte 2: photometer id / target id */
+    uint8_t  device_id;             /* Payload byte 2: executor-local target id */
     uint8_t  src_addr;              /* CAN Extended ID source address */
     uint8_t  dst_addr;              /* CAN Extended ID destination address */
     uint8_t  data[5];               /* Payload bytes 3..7 */
@@ -48,9 +48,9 @@ typedef struct {
 /* Dispatcher -> Photometer task */
 typedef struct {
     uint16_t cmd_code;              /* Original low-level command for ACK/NACK/DONE */
-    uint8_t  photometer_id;         /* Usually 0 for one photometer module */
-    uint8_t  wavelength_mask;       /* Bit0=340nm ... Bit7=670nm */
-    uint8_t  flags;                 /* Reserved for calibration/scan options */
+    uint8_t  wavelength_channel;    /* Executor-local wavelength channel 0..7 */
+    uint8_t  calibration_type;      /* 0=air, 1=water for CALIBRATE */
+    uint8_t  flags;                 /* Reserved for future command options */
     uint8_t  data[4];               /* Reserved command parameters */
     uint8_t  data_len;
 } PhotometerCommand_t;

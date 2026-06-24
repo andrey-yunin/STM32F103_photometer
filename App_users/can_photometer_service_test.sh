@@ -26,6 +26,7 @@ CMD_SRV_SET_NODE_ID=0xF005
 CMD_SRV_FACTORY_RESET=0xF006
 CMD_SRV_GET_STATUS=0xF007
 CMD_PHOTOMETER_SCAN=0x0401
+CMD_PHOTOMETER_GET_WAVELENGTH=0x0403
 CMD_UNKNOWN=0xFFFF
 
 ERR_UNKNOWN_CMD=0x0001
@@ -510,40 +511,42 @@ test_factory_reset_wrong_key() {
     expect_nack "$node" "$CMD_SRV_FACTORY_RESET" "$ERR_INVALID_KEY" || return 1
 }
 
-test_invalid_photometer_id() {
+test_invalid_wavelength_channel() {
     local node
     local payload
 
     node="$(node_dec)"
-    payload="$(cmd_payload "$CMD_PHOTOMETER_SCAN" 1 "FF00000000")"
+    payload="$(cmd_payload "$CMD_PHOTOMETER_SCAN" 8 "0000000000")"
     run_capture "$(command_id "$node")" "$payload" "$CAPTURE_SEC" || return 1
 
     expect_ack "$node" "$CMD_PHOTOMETER_SCAN" || return 1
     expect_nack "$node" "$CMD_PHOTOMETER_SCAN" "$ERR_INVALID_DEVICE_ID" || return 1
 }
 
-test_empty_wavelength_mask() {
+test_scan_rejects_reserved_payload() {
     local node
     local payload
 
     node="$(node_dec)"
-    payload="$(cmd_payload "$CMD_PHOTOMETER_SCAN" "$PHOTOMETER_ID" "0000000000")"
+    payload="$(cmd_payload "$CMD_PHOTOMETER_SCAN" 0 "0100000000")"
     run_capture "$(command_id "$node")" "$payload" "$CAPTURE_SEC" || return 1
 
     expect_ack "$node" "$CMD_PHOTOMETER_SCAN" || return 1
     expect_nack "$node" "$CMD_PHOTOMETER_SCAN" "$ERR_INVALID_PARAM" || return 1
 }
 
-test_valid_photometer_scan_stub() {
+test_get_wavelength_channel_zero() {
     local node
     local payload
 
     node="$(node_dec)"
-    payload="$(cmd_payload "$CMD_PHOTOMETER_SCAN" "$PHOTOMETER_ID" "FF00000000")"
+    payload="$(cmd_payload "$CMD_PHOTOMETER_GET_WAVELENGTH" 0 "0000000000")"
     run_capture "$(command_id "$node")" "$payload" "$CAPTURE_SEC" || return 1
 
-    expect_ack "$node" "$CMD_PHOTOMETER_SCAN" || return 1
-    expect_nack "$node" "$CMD_PHOTOMETER_SCAN" "$ERR_UNKNOWN_CMD" || return 1
+    expect_ack "$node" "$CMD_PHOTOMETER_GET_WAVELENGTH" || return 1
+    expect_data_count "$node" 1 || return 1
+    expect_data_prefix "$node" "02 80 00 54 01 00 00 00" "GET_WAVELENGTH channel 0 DATA" || return 1
+    expect_done "$node" "$CMD_PHOTOMETER_GET_WAVELENGTH" 0 || return 1
 }
 
 require_reset_tests_enabled() {
@@ -630,9 +633,9 @@ run_service_config() {
 }
 
 run_routing_smoke() {
-    run_test "Invalid photometer id" test_invalid_photometer_id
-    run_test "Empty wavelength mask" test_empty_wavelength_mask
-    run_test "Valid scan while domain stub" test_valid_photometer_scan_stub
+    run_test "Invalid wavelength channel" test_invalid_wavelength_channel
+    run_test "SCAN rejects reserved payload" test_scan_rejects_reserved_payload
+    run_test "GET_WAVELENGTH channel 0" test_get_wavelength_channel_zero
 }
 
 run_all_safe() {

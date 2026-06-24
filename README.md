@@ -28,13 +28,14 @@ and the first implemented photometer capability command.
 | SPI bus infrastructure | Implemented |
 | MCP41100 driver | Implemented, hardware validation open |
 | ADS8688 driver | Skeleton/API only, readout validation open |
-| Photometer domain commands | `0x0403` implemented; scan/calibrate pending |
+| Photometer domain commands | `0x0401` production-shaped source path, `0x0403` implemented, `0x0402` terminal calibration-failed NACK |
 | SPI validation | MCU-side logic-analyzer smoke PASS; full device validation requires hardware |
 
 Latest confirmed build:
 
 ```text
-STM32CubeIDE Debug build clean after ADS8688 skeleton.
+STM32CubeIDE Debug build clean after Photometer command integration.
+Size: text=39592, data=16, bss=13728.
 ```
 
 ## Hardware Baseline
@@ -137,9 +138,9 @@ Photometer low-level commands reserved for the domain layer:
 
 | Command | Code | Current behavior |
 | --- | --- | --- |
-| `PHOTOMETER_SCAN` | `0x0401` | routed to domain stub, terminal `NACK` |
-| `PHOTOMETER_CALIBRATE` | `0x0402` | routed to domain stub, terminal `NACK` |
-| `PHOTOMETER_GET_WAVELENGTHS` | `0x0403` | implemented, `ACK -> DATA... -> DONE` |
+| `PHOTOMETER_SCAN` | `0x0401` | production-shaped source path: MCP gain apply, ADS8688 readout, one DATA + DONE on valid calibrated raw; hardware acceptance pending |
+| `PHOTOMETER_CALIBRATE` | `0x0402` | routed to domain backend, terminal `NACK(CAN_ERR_PHOT_CALIBRATION_FAILED)` until real calibration algorithm exists |
+| `PHOTOMETER_GET_WAVELENGTH` | `0x0403` | implemented per channel, `ACK -> DATA -> DONE` |
 
 Normal response pattern:
 
@@ -263,8 +264,9 @@ Immediate next engineering tasks:
 - implement GPIO helpers for ADC reset, CAN standby and status LEDs
 - bench-validate ADS8688 readout code with hardware validation still open
 - define shared service/debug diagnostics strategy for MCP/ADS internals
-- CAN bench-test `PHOTOMETER_GET_WAVELENGTHS`
-- define photometer DATA packing and calibration RAM model
+- CAN bench-test channel-level `PHOTOMETER_GET_WAVELENGTH`
+- implement real `PHOTOMETER_CALIBRATE` algorithm without fake success
+- hardware-validate `PHOTOMETER_SCAN` with real ADS/MCP/raw data
 
 Hardware-dependent validation still required:
 
