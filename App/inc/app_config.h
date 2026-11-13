@@ -22,7 +22,7 @@
 
 /* FreeRTOS queue lengths */
 #define CAN_RX_QUEUE_LEN             16U
-#define CAN_TX_QUEUE_LEN             16U
+#define CAN_TX_QUEUE_LEN             32U   /* F007: 18 DATA + DONE + запас (DDS-240_ECOSYSTEM_STANDARD §1.3) */
 #define DISPATCHER_QUEUE_LEN         8U
 #define PHOTOMETER_QUEUE_LEN         4U
 

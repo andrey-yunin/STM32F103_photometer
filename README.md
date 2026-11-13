@@ -284,3 +284,23 @@ workspace-level `DDS-240_readme` folder. The local pointer file is:
 ```text
 readme/README.md
 ```
+
+## 2026-11-13 — RTOS resources: TX queue and heap
+
+Aligned with `DDS-240_ECOSYSTEM_STANDARD.md` §1.3 (RTOS resource provisioning):
+
+- `CAN_TX_QUEUE_LEN` `16` → `32`. `GET_STATUS (F007)` returns 18 metrics, so its
+  response is `ACK + 18 DATA + DONE`; 16 queue slots + 3 bxCAN mailboxes left zero
+  margin for any concurrent frame.
+- `configTOTAL_HEAP_SIZE` `8192` → `10240` (CubeMX parameter; `.ioc` and
+  `FreeRTOSConfig.h` updated together).
+- `configUSE_NEWLIB_REENTRANT` is already disabled and no newlib calls exist in
+  `App/` or `Core/Src`.
+- `CAN_RX_QUEUE_LEN = 16`, `DISPATCHER_QUEUE_LEN = 8`, `PHOTOMETER_QUEUE_LEN = 4`
+  are unchanged.
+
+Debug build after the change: text `39592`, data `16`, bss `15776`, 0 warnings;
+RAM headroom to `_estack` is `6224` bytes.
+
+BENCH NOT RUN after this change: the 18-metric F007 response was validated on the
+previous 16-slot queue, so the 266/308 requests/s load step must be repeated.
