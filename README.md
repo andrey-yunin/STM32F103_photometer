@@ -304,3 +304,7 @@ RAM headroom to `_estack` is `6224` bytes.
 
 BENCH NOT RUN after this change: the 18-metric F007 response was validated on the
 previous 16-slot queue, so the 266/308 requests/s load step must be repeated.
+
+## 2026-11-13 — Reset cause capture (LU-04.4, scope A)
+
+`RCC->CSR` is captured at boot into `volatile uint32_t g_app_reset_csr` (USER CODE PV) and the sticky reset flags are cleared before `HAL_Init()`, matching the Heater/Cooler pattern. The value is available to the debugger only; exporting it over CAN is backlog. Build PASS: text 39624 / data 16 / bss 15784, 0 warnings.
