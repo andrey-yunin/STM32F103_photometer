@@ -17,6 +17,13 @@
 #define FW_REV_MINOR                 0x00
 #define FW_REV_PATCH                 0x00
 
+// --- Идентификация на шине CAN ---
+// NodeID по умолчанию — младший адрес семейства (dds240_global_config.h).
+#define CAN_NODE_ID                 0x50
+// Семейство Photometer на шине: 0x50..0x5F (CAN_ADDR_*_BOARD_BASE/LAST в dds240_global_config.h).
+#define CAN_NODE_ID_MIN             0x50
+#define CAN_NODE_ID_MAX             0x5F
+
 /* CAN payload */
 #define CAN_DATA_MAX_LEN             8U
 
@@ -29,6 +36,8 @@
 /* CAN handler task flags */
 #define FLAG_CAN_RX                  0x01U
 #define FLAG_CAN_TX                  0x02U
+/* Аппаратный bus-off: CAN-задача выполняет восстановление по флагу */
+#define FLAG_CAN_BUSOFF              0x04U
 
 /* Photometer constants */
 #define PHOTOMETER_CHANNEL_COUNT     8U

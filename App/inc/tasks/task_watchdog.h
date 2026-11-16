@@ -10,8 +10,19 @@
 
 #include <stdint.h>
 
-#define APP_WATCHDOG_SUPERVISOR_PERIOD_MS     500U
-#define APP_WATCHDOG_MAX_MISSED_CHECKS        3U
+/*
+ * Профиль супервизора общий для всех исполнителей DDS-240:
+ * проверка раз в 1000 мс, каждый клиент обязан отчитаться
+ * за каждый период (допуска по числу пропусков нет).
+ */
+#define APP_WATCHDOG_SUPERVISOR_PERIOD_MS    1000U
+
+/*
+ * Требование к задачам: интервал между вызовами AppWatchdog_Heartbeat
+ * не должен превышать 500 мс. Код использует период супервизора;
+ * константа фиксирует дисциплину отчёта клиентов.
+ */
+#define APP_WATCHDOG_TASK_IDLE_TIMEOUT_MS     500U
 
 typedef enum {
 	APP_WDG_CLIENT_CAN = 0,

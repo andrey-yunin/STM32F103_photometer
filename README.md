@@ -308,3 +308,14 @@ previous 16-slot queue, so the 266/308 requests/s load step must be repeated.
 ## 2026-11-13 — Reset cause capture (LU-04.4, scope A)
 
 `RCC->CSR` is captured at boot into `volatile uint32_t g_app_reset_csr` (USER CODE PV) and the sticky reset flags are cleared before `HAL_Init()`, matching the Heater/Cooler pattern. The value is available to the debugger only; exporting it over CAN is backlog. Build PASS: text 39624 / data 16 / bss 15784, 0 warnings.
+
+## 2026-11-16 — Семейный диапазон NodeID в F005
+
+Адресация приведена к канону `dds240_global_config.h`: границы семейства заданы в
+`App/inc/app_config.h` как `CAN_NODE_ID / CAN_NODE_ID_MIN / CAN_NODE_ID_MAX`, макросы
+`CAN_DYNAMIC_NODE_ID_MIN/MAX` удалены из `can_protocol.h`. Валидация F005 (SET_NODE_ID) и
+`AppConfig_IsValidNodeId` сравнивают только с границами семейства — прежняя форма
+«0x02..0x7F, кроме 0x10» устарела и не отражала фактическое разбиение адресов по платам.
+
+Debug-сборка PASS: text 40536 / data 16 / bss 15792, 0 ошибок, 0 предупреждений.
+Прошивка не выполнялась, BENCH NOT RUN (приёмка F005 не перепроверялась на железе).

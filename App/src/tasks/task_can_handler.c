@@ -22,7 +22,54 @@ extern CAN_HandleTypeDef hcan;
 #define CAN_TASK_WAIT_MS          100U
 #define CAN_TX_MAILBOX_WAIT_MS    10U
 
+// --- Аппаратные CAN-фильтры ---
+
+/*
+ * 32-bit маска: проверяются IDE, адрес получателя (8 бит) и тип сообщения
+ * (2 бита). Назначение — отсекать чужие адреса в железе; программная
+ * проверка в задаче остаётся вторым рубежом и ведёт счётчики drop.
+ */
+#define CAN_FILTER_IDE              (1UL << 2)
+#define CAN_FILTER_MSGTYPE_DST_MASK (0x03FFUL << 19)
+
 static volatile CanDiagnostics_t g_can_diag;
+
+// --- Параметры восстановления после bus-off ---
+
+/*
+ * Профиль тот же, что в общем транспортном слое DDS-240:
+ * пауза 100 мс, не более трёх рестартов за окно 10 с.
+ * Превышение лимита — терминальный путь (Error_Handler).
+ */
+#define CAN_BUSOFF_RETRY_DELAY_MS   100U
+#define CAN_BUSOFF_WINDOW_MS        10000U
+#define CAN_BUSOFF_MAX_RESTARTS     3U
+
+static uint32_t s_busoff_window_tick;
+static uint32_t s_busoff_restarts;
+
+// --- Ожидание опустошения TX-тракта перед reset ---
+
+/*
+ * Сброс платы допустим только после того, как последний ответ ушёл на шину.
+ * Иначе DONE теряется, и Дирижёр остаётся с незавершённой транзакцией.
+ */
+bool CAN_WaitTxIdle(uint32_t timeout_ms)
+{
+    const uint32_t start = osKernelGetTickCount();
+    const uint32_t timeout_ticks = (timeout_ms * osKernelGetTickFreq()) / 1000U;
+
+    while ((osKernelGetTickCount() - start) < timeout_ticks) {
+        if (osMessageQueueGetCount(can_tx_queueHandle) == 0U &&
+            HAL_CAN_GetTxMailboxesFreeLevel(&hcan) == 3U) {
+            return true;
+        }
+        osDelay(1U);
+    }
+
+    return (osMessageQueueGetCount(can_tx_queueHandle) == 0U &&
+            HAL_CAN_GetTxMailboxesFreeLevel(&hcan) == 3U);
+}
 
 /*
  * Queue one outgoing CAN frame for transport TX.
@@ -210,6 +257,99 @@ void CAN_SendData(uint16_t cmd_code,
     CAN_QueueTxFrame(&tx);
 }
 
+// --- Аппаратный фильтр приёмника ---
+
+/*
+ * Приём только расширенных кадров на FIFO0.
+ * NodeID, тип сообщения, DLC и код команды проверяются программно,
+ * чтобы транспорт вёл себя как общий слой DDS-240.
+ * Вызывается при старте задачи и после восстановления после bus-off.
+ */
+static void CAN_ConfigureFilterBank(uint8_t bank, uint8_t dst_addr,
+                                   uint8_t msg_type)
+{
+    CAN_FilterTypeDef filter = {0};
+    const uint32_t exid = CAN_BUILD_ID(0U, msg_type, dst_addr, 0U);
+    const uint32_t id = (exid << 3) | CAN_FILTER_IDE;
+    const uint32_t mask = CAN_FILTER_MSGTYPE_DST_MASK | CAN_FILTER_IDE;
+
+    filter.FilterBank = bank;
+    filter.FilterMode = CAN_FILTERMODE_IDMASK;
+    filter.FilterScale = CAN_FILTERSCALE_32BIT;
+    filter.FilterIdHigh = (uint16_t)(id >> 16);
+    filter.FilterIdLow = (uint16_t)(id & 0xFFFFU);
+    filter.FilterMaskIdHigh = (uint16_t)(mask >> 16);
+    filter.FilterMaskIdLow = (uint16_t)(mask & 0xFFFFU);
+    filter.FilterFIFOAssignment = CAN_RX_FIFO0;
+    filter.FilterActivation = ENABLE;
+    filter.SlaveStartFilterBank = 14;
+
+    if (HAL_CAN_ConfigFilter(&hcan, &filter) != HAL_OK) {
+        Error_Handler();
+    }
+}
+
+/*
+ * bank0 — команды broadcast (dst = 0x00), bank1 — команды на свой NodeID.
+ * Второй банк нужен, чтобы смена NodeID по F005 применялась без перезагрузки.
+ */
+static void CAN_ConfigureAllFilters(void)
+{
+    CAN_ConfigureFilterBank(0U, CAN_ADDR_BROADCAST, CAN_MSG_TYPE_COMMAND);
+    CAN_ConfigureFilterBank(1U, (uint8_t)AppConfig_GetPerformerID(),
+                            CAN_MSG_TYPE_COMMAND);
+}
+
+void CAN_UpdateDirectFilter(uint8_t device_id)
+{
+    CAN_ConfigureFilterBank(1U, device_id, CAN_MSG_TYPE_COMMAND);
+}
+
+// --- Восстановление после bus-off ---
+
+/*
+ * Выполняется только из task context по флагу FLAG_CAN_BUSOFF.
+ * Фильтр восстанавливается до Start, нотификации — после Start.
+ */
+static void CAN_RecoverFromBusOff(void)
+{
+    const uint32_t now = osKernelGetTickCount();
+
+    if ((now - s_busoff_window_tick) > pdMS_TO_TICKS(CAN_BUSOFF_WINDOW_MS)) {
+        s_busoff_window_tick = now;
+        s_busoff_restarts = 0U;
+    }
+
+    if (++s_busoff_restarts > CAN_BUSOFF_MAX_RESTARTS) {
+        Error_Handler();
+    }
+
+    osDelay(CAN_BUSOFF_RETRY_DELAY_MS);
+    AppWatchdog_Heartbeat(APP_WDG_CLIENT_CAN);
+
+    if (HAL_CAN_Stop(&hcan) != HAL_OK) {
+        Error_Handler();
+    }
+
+    CAN_ConfigureAllFilters();
+
+    if (HAL_CAN_Start(&hcan) != HAL_OK) {
+        Error_Handler();
+    }
+
+    if (HAL_CAN_ActivateNotification(&hcan,
+                                     CAN_IT_RX_FIFO0_MSG_PENDING |
+                                     CAN_IT_RX_FIFO0_FULL |
+                                     CAN_IT_RX_FIFO0_OVERRUN |
+                                     CAN_IT_ERROR_WARNING |
+                                     CAN_IT_ERROR_PASSIVE |
+                                     CAN_IT_BUSOFF |
+                                     CAN_IT_LAST_ERROR_CODE |
+                                     CAN_IT_ERROR) != HAL_OK) {
+        Error_Handler();
+    }
+}
+
 void app_start_task_can_handler(void *argument)
 {
     CanRxFrame_t rx_frame;
@@ -218,29 +358,8 @@ void app_start_task_can_handler(void *argument)
 
     (void)argument;
 
-    /*
-     * Configure bxCAN hardware filter.
-     *
-     * Hardware keeps only Extended ID traffic on FIFO0.
-     * NodeID, message type, DLC and command validation stay in software so
-     * the transport behavior matches the common DDS-240 executor layer.
-     */
-    CAN_FilterTypeDef filter = {0};
-
-    filter.FilterBank = 0;
-    filter.FilterMode = CAN_FILTERMODE_IDMASK;
-    filter.FilterScale = CAN_FILTERSCALE_32BIT;
-    filter.FilterIdHigh = 0x0000U;
-    filter.FilterIdLow = (uint16_t)(1U << 2);
-    filter.FilterMaskIdHigh = 0x0000U;
-    filter.FilterMaskIdLow = (uint16_t)(1U << 2);
-    filter.FilterFIFOAssignment = CAN_RX_FIFO0;
-    filter.FilterActivation = ENABLE;
-    filter.SlaveStartFilterBank = 14;
-
-    if (HAL_CAN_ConfigFilter(&hcan, &filter) != HAL_OK) {
-        Error_Handler();
-    }
+    // --- Аппаратный фильтр приёмника ---
+    CAN_ConfigureAllFilters();
 
     /*
      * Start CAN and enable RX/error notifications.
@@ -266,7 +385,7 @@ void app_start_task_can_handler(void *argument)
     }
 
     for (;;) {
-        uint32_t flags = osThreadFlagsWait(FLAG_CAN_RX | FLAG_CAN_TX,
+        uint32_t flags = osThreadFlagsWait(FLAG_CAN_RX | FLAG_CAN_TX | FLAG_CAN_BUSOFF,
                                            osFlagsWaitAny,
                                            CAN_TASK_WAIT_MS);
 
@@ -274,6 +393,14 @@ void app_start_task_can_handler(void *argument)
 
         if ((flags & osFlagsError) != 0U) {
             continue;
+        }
+
+        /*
+         * Bus-off обрабатывается первым: пока шина в bus-off, приём и передача
+         * бессмысленны, поэтому восстановление идёт до разбора RX/TX.
+         */
+        if ((flags & FLAG_CAN_BUSOFF) != 0U) {
+            CAN_RecoverFromBusOff();
         }
 
         /*

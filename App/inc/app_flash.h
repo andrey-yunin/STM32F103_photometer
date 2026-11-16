@@ -36,9 +36,11 @@ typedef struct {
 } AppConfig_t;
 
 void AppConfig_Init(void);
+/* 96-битный UID MCU (0x1FFFF7E8), 12 байт в порядке памяти. */
+void AppConfig_GetMCU_UID(uint8_t *out_uid);
 uint32_t AppConfig_GetPerformerID(void);
 void AppConfig_SetPerformerID(uint32_t id);
 bool AppConfig_Commit(void);
-void AppConfig_FactoryReset(void);
+bool AppConfig_FactoryReset(void);
 
 #endif /* INC_APP_FLASH_H_ */

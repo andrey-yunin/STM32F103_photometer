@@ -10,6 +10,7 @@
 
 #include "app_config.h"
 #include "app_flash.h"
+#include "app_safety.h"
 #include "app_queues.h"
 #include "can_protocol.h"
 #include "cmsis_os.h"
@@ -21,6 +22,7 @@
 #define DISPATCHER_STATUS_METRIC_COUNT  18U
 
 #define DISPATCHER_WAIT_MS    100U
+#define DISPATCHER_RESET_TX_TIMEOUT_MS 100U
 #define DISPATCHER_UID_LEN    12U
 
 static bool Dispatcher_IsServiceCommand(uint16_t cmd_code)
@@ -79,9 +81,7 @@ static bool Dispatcher_IsBroadcastAllowed(const ParsedCanCommand_t *parsed)
 
 static bool Dispatcher_IsValidNodeId(uint8_t node_id)
 {
-    return (node_id >= CAN_DYNAMIC_NODE_ID_MIN) &&
-           (node_id <= CAN_DYNAMIC_NODE_ID_MAX) &&
-           (node_id != CAN_ADDR_CONDUCTOR);
+    return (node_id >= CAN_NODE_ID_MIN) && (node_id <= CAN_NODE_ID_MAX);
 }
 
 static uint16_t Dispatcher_ReadLe16(const uint8_t *data)
@@ -106,17 +106,6 @@ static void Dispatcher_WriteLe32(uint8_t *data, uint32_t value)
     data[1] = (uint8_t)((value >> 8) & 0xFFU);
     data[2] = (uint8_t)((value >> 16) & 0xFFU);
     data[3] = (uint8_t)((value >> 24) & 0xFFU);
-}
-
-static void Dispatcher_GetMcuUid(uint8_t uid[DISPATCHER_UID_LEN])
-{
-    /*
-     * STM32F103 exposes 96-bit UID as three 32-bit words.
-     * We serialize each word little-endian to keep DATA payload rules uniform.
-     */
-    Dispatcher_WriteLe32(&uid[0], HAL_GetUIDw0());
-    Dispatcher_WriteLe32(&uid[4], HAL_GetUIDw1());
-    Dispatcher_WriteLe32(&uid[8], HAL_GetUIDw2());
 }
 
 static void Dispatcher_SendStatusMetric(uint16_t cmd_code,
@@ -169,7 +158,7 @@ static void Dispatcher_SendDeviceInfo(uint16_t cmd_code)
     uint8_t uid[DISPATCHER_UID_LEN];
     uint8_t data[CAN_DATA_PAYLOAD_MAX];
 
-    Dispatcher_GetMcuUid(uid);
+    AppConfig_GetMCU_UID(uid);
 
     /*
      * F001 GET_DEVICE_INFO follows the executor reference format:
@@ -203,7 +192,7 @@ static void Dispatcher_SendUid(uint16_t cmd_code)
     /*
      * F004 GET_UID returns the full 96-bit STM32 UID in two DATA frames.
      */
-    Dispatcher_GetMcuUid(uid);
+    AppConfig_GetMCU_UID(uid);
 
     memcpy(data, &uid[0], sizeof(data));
     CAN_SendData(cmd_code, Dispatcher_MakeSequence(0U, false), data, sizeof(data));
@@ -265,8 +254,13 @@ static void Dispatcher_HandleServiceCommand(const ParsedCanCommand_t *parsed)
             uint16_t key = Dispatcher_ReadLe16(&parsed->data[0]);
 
             if (key == SRV_MAGIC_REBOOT) {
+                /*
+                 * Латч ставится до ответа: после него новые команды
+                 * получают NACK DEVICE_BUSY, а выходы уже в safe-state.
+                 */
+                AppSafety_PrepareReset();
                 CAN_SendDone(parsed->cmd_code, PHOTOMETER_ID_DEFAULT);
-                osDelay(100U);
+                (void)CAN_WaitTxIdle(DISPATCHER_RESET_TX_TIMEOUT_MS);
                 NVIC_SystemReset();
             } else {
                 CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_KEY);
@@ -285,6 +279,8 @@ static void Dispatcher_HandleServiceCommand(const ParsedCanCommand_t *parsed)
         case CAN_CMD_SRV_SET_NODE_ID:
             if (Dispatcher_IsValidNodeId(parsed->device_id)) {
                 AppConfig_SetPerformerID(parsed->device_id);
+                /* Новый адрес должен приниматься железом до подтверждения. */
+                CAN_UpdateDirectFilter((uint8_t)parsed->device_id);
                 CAN_SendDone(parsed->cmd_code, parsed->device_id);
             } else {
                 CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_PARAM);
@@ -295,10 +291,23 @@ static void Dispatcher_HandleServiceCommand(const ParsedCanCommand_t *parsed)
             uint16_t key = Dispatcher_ReadLe16(&parsed->data[0]);
 
             if (key == SRV_MAGIC_FACTORY_RESET) {
-                AppConfig_FactoryReset();
-                CAN_SendDone(parsed->cmd_code, PHOTOMETER_ID_DEFAULT);
-                osDelay(100U);
-                NVIC_SystemReset();
+                /*
+                 * Reset-путь един для F002 и F006: сначала латч и safe-state,
+                 * затем стирание конфигурации, ответ и опустошение TX.
+                 */
+                AppSafety_PrepareReset();
+
+                /*
+                 * Reset только после успешного стирания: иначе DONE
+                 * подтверждал бы операцию, которой не было.
+                 */
+                if (AppConfig_FactoryReset()) {
+                    CAN_SendDone(parsed->cmd_code, PHOTOMETER_ID_DEFAULT);
+                    (void)CAN_WaitTxIdle(DISPATCHER_RESET_TX_TIMEOUT_MS);
+                    NVIC_SystemReset();
+                } else {
+                    CAN_SendNack(parsed->cmd_code, CAN_ERR_FLASH_WRITE);
+                }
             } else {
                 CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_KEY);
             }
@@ -419,6 +428,15 @@ void app_start_task_dispatcher(void *argument)
          * and strict DLC=8. Dispatcher owns application ACK/NACK policy.
          */
         CAN_SendAck(parsed.cmd_code);
+
+        /*
+         * После взвода латча плата готовится к reset: команды не принимаются.
+         * ACK уже отправлен, поэтому транзакция закрывается NACK DEVICE_BUSY.
+         */
+        if (AppSafety_IsResetPending()) {
+            CAN_SendNack(parsed.cmd_code, CAN_ERR_DEVICE_BUSY);
+            continue;
+        }
 
         /*
          * Common executor service commands.

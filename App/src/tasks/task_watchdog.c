@@ -7,7 +7,7 @@
 
 #include "tasks/task_watchdog.h"
 
-#include "board_safety.h"
+#include "app_safety.h"
 #include "cmsis_os.h"
 #include "main.h"
 
@@ -24,54 +24,45 @@ void AppWatchdog_Heartbeat(AppWatchdogClient_t client)
 	}
 }
 
-static bool AppWatchdog_AllClientsHealthy(
-		uint32_t previous[APP_WDG_CLIENT_COUNT],
-		uint8_t missed[APP_WDG_CLIENT_COUNT])
+static bool AppWatchdog_AllClientsProgressed(
+		uint32_t previous[APP_WDG_CLIENT_COUNT])
 {
-	bool all_healthy = true;
+	uint32_t alive_mask = 0U;
 
 	for (uint32_t i = 0U; i < (uint32_t)APP_WDG_CLIENT_COUNT; i++) {
-		uint32_t current = s_heartbeats[i];
+		const uint32_t current = s_heartbeats[i];
 
 		if (current != previous[i]) {
-			missed[i] = 0U;
-		} else if (missed[i] < APP_WATCHDOG_MAX_MISSED_CHECKS) {
-			missed[i]++;
-		}
-
-		if (missed[i] >= APP_WATCHDOG_MAX_MISSED_CHECKS) {
-			all_healthy = false;
+			alive_mask |= (1UL << i);
 		}
 
 		previous[i] = current;
 	}
 
-	return all_healthy;
+	return alive_mask == ((1UL << APP_WDG_CLIENT_COUNT) - 1UL);
 }
 
 void app_start_task_watchdog(void *argument)
 {
 	uint32_t previous[APP_WDG_CLIENT_COUNT] = {0};
-	uint8_t missed[APP_WDG_CLIENT_COUNT] = {0};
 
 	(void)argument;
 	HAL_IWDG_Refresh(&hiwdg);
 
 	for (;;) {
 		osDelay(APP_WATCHDOG_SUPERVISOR_PERIOD_MS);
-		if (AppWatchdog_AllClientsHealthy(previous, missed)) {
+
+		if (AppWatchdog_AllClientsProgressed(previous)) {
 			HAL_IWDG_Refresh(&hiwdg);
 			continue;
 		}
 
 		/*
-		 * Runtime safety fault: do not synthesize DONE/NACK here.
-		 * Conductor closes the active transaction by timeout/recovery.
+		 * Терминальный путь общий для всех плат: запрет IRQ,
+		 * safe-state, DSB/ISB и ожидание reset по IWDG.
+		 * DONE/NACK здесь не синтезируются — транзакцию
+		 * закрывает Дирижёр по таймауту.
 		 */
-		Board_EnterSafeState();
-
-		for (;;) {
-			osDelay(APP_WATCHDOG_SUPERVISOR_PERIOD_MS);
-		}
+		Error_Handler();
 	}
 }

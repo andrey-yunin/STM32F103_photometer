@@ -23,7 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "app_queues.h"
-#include "board_safety.h"
+#include "app_safety.h"
 #include "tasks/task_can_handler.h"
 /* USER CODE END Includes */
 
@@ -75,7 +75,10 @@ extern TIM_HandleTypeDef htim2;
 void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
-  Board_EnterSafeState();
+  __disable_irq();
+  AppSafety_AllOff();
+  __DSB();
+  __ISB();
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
    while (1)
@@ -90,7 +93,10 @@ void NMI_Handler(void)
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
-  Board_EnterSafeState();
+  __disable_irq();
+  AppSafety_AllOff();
+  __DSB();
+  __ISB();
   /* USER CODE END HardFault_IRQn 0 */
   while (1)
   {
@@ -105,7 +111,10 @@ void HardFault_Handler(void)
 void MemManage_Handler(void)
 {
   /* USER CODE BEGIN MemoryManagement_IRQn 0 */
-  Board_EnterSafeState();
+  __disable_irq();
+  AppSafety_AllOff();
+  __DSB();
+  __ISB();
   /* USER CODE END MemoryManagement_IRQn 0 */
   while (1)
   {
@@ -120,7 +129,10 @@ void MemManage_Handler(void)
 void BusFault_Handler(void)
 {
   /* USER CODE BEGIN BusFault_IRQn 0 */
-  Board_EnterSafeState();
+  __disable_irq();
+  AppSafety_AllOff();
+  __DSB();
+  __ISB();
   /* USER CODE END BusFault_IRQn 0 */
   while (1)
   {
@@ -135,7 +147,10 @@ void BusFault_Handler(void)
 void UsageFault_Handler(void)
 {
   /* USER CODE BEGIN UsageFault_IRQn 0 */
-  Board_EnterSafeState();
+  __disable_irq();
+  AppSafety_AllOff();
+  __DSB();
+  __ISB();
   /* USER CODE END UsageFault_IRQn 0 */
   while (1)
   {
@@ -258,7 +273,23 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can_handle)
 
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *can_handle)
 {
-  CAN_Diagnostics_RecordCanError(HAL_CAN_GetError(can_handle),
-                                 can_handle->Instance->ESR);
+  const uint32_t error = HAL_CAN_GetError(can_handle);
+
+  /* Потеря кадров при переполнении RX FIFO0 должна быть видна в F007. */
+  if ((error & HAL_CAN_ERROR_RX_FOV0) != 0U)
+  {
+    CAN_Diagnostics_RecordRxQueueOverflow();
+  }
+
+  CAN_Diagnostics_RecordCanError(error, can_handle->Instance->ESR);
+
+  /* bus-off только сигнализирует задаче: рестарт выполняется в task context. */
+  if ((error & HAL_CAN_ERROR_BOF) != 0U)
+  {
+    (void)osThreadFlagsSet(task_can_handleHandle, FLAG_CAN_BUSOFF);
+  }
+
+  /* HAL накапливает ErrorCode через |=: без сброса FOV0 учитывался бы повторно. */
+  can_handle->ErrorCode = HAL_CAN_ERROR_NONE;
 }
 /* USER CODE END 1 */

@@ -25,7 +25,7 @@
 #include "app_config.h"
 #include "app_flash.h"
 #include "app_queues.h"
-#include "board_safety.h"
+#include "app_safety.h"
 #include "tasks/task_can_handler.h"
 #include "tasks/task_dispatcher.h"
 #include "tasks/task_photometer.h"
@@ -67,7 +67,12 @@ osThreadId_t task_watchdogHandle;
 const osThreadAttr_t task_watchdog_attributes = {
   .name = "task_watchdog",
   .stack_size = 128 * 4,
-  .priority = (osPriority_t) osPriorityAboveNormal,
+  /*
+   * Супервизор выше всех доменных задач: иначе перегрузка CAN
+   * задерживает проверку heartbeat и вместо управляемого
+   * Error_Handler плату перезагружает IWDG.
+   */
+  .priority = (osPriority_t) osPriorityRealtime7,
 };
 /* Definitions for task_dispatcher */
 osThreadId_t task_dispatcherHandle;
@@ -169,7 +174,7 @@ int main(void)
   MX_SPI1_Init();
   MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
-  Board_EnterSafeState();
+  AppSafety_AllOff();
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -183,7 +188,6 @@ int main(void)
 
   /* USER CODE BEGIN RTOS_MUTEX */
   if ((config_mutexHandle == NULL) || (spi_mutexHandle == NULL)) {
-    Board_EnterSafeState();
     Error_Handler();
   }
 
@@ -213,7 +217,6 @@ int main(void)
       (can_tx_queueHandle == NULL) ||
       (dispatcher_queueHandle == NULL) ||
       (photometer_queueHandle == NULL)) {
-    Board_EnterSafeState();
     Error_Handler();
   }
 
@@ -237,7 +240,6 @@ int main(void)
       (task_watchdogHandle == NULL) ||
       (task_dispatcherHandle == NULL) ||
       (task_photometerHandle == NULL)) {
-    Board_EnterSafeState();
     Error_Handler();
   }
   /* add threads, ... */
@@ -326,7 +328,7 @@ static void MX_CAN_Init(void)
   hcan.Init.TimeTriggeredMode = DISABLE;
   hcan.Init.AutoBusOff = DISABLE;
   hcan.Init.AutoWakeUp = DISABLE;
-  hcan.Init.AutoRetransmission = DISABLE;
+  hcan.Init.AutoRetransmission = ENABLE;
   hcan.Init.ReceiveFifoLocked = DISABLE;
   hcan.Init.TransmitFifoPriority = ENABLE;
   if (HAL_CAN_Init(&hcan) != HAL_OK)
@@ -545,8 +547,10 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
-  Board_EnterSafeState();
   __disable_irq();
+  AppSafety_AllOff();
+  __DSB();
+  __ISB();
   while (1)
   {
   }

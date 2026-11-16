@@ -8,6 +8,7 @@
 #ifndef INC_TASKS_TASK_CAN_HANDLER_H_
 #define INC_TASKS_TASK_CAN_HANDLER_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -37,5 +38,19 @@ void CAN_Diagnostics_GetSnapshot(CanDiagnostics_t *out);
 void CAN_Diagnostics_RecordRxQueueOverflow(void);
 void CAN_Diagnostics_RecordAppQueueOverflow(void);
 void CAN_Diagnostics_RecordCanError(uint32_t hal_error, uint32_t esr);
+
+
+/*
+ * Ожидание опустошения TX-тракта CAN перед сбросом платы.
+ * true — очередь отправки пуста и все три mailbox свободны.
+ */
+bool CAN_WaitTxIdle(uint32_t timeout_ms);
+
+/*
+ * Переключение прямого банка фильтров на новый NodeID (F005).
+ * Вызывается после успешной записи адреса, до подтверждения DONE.
+ * Broadcast-банк не затрагивается.
+ */
+void CAN_UpdateDirectFilter(uint8_t device_id);
 
 #endif /* INC_TASKS_TASK_CAN_HANDLER_H_ */

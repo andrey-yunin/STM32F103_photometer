@@ -43,8 +43,6 @@
 #define CAN_ADDR_PHOTOMETER_BOARD     0x50U
 
 /* Dynamic NodeID range for service provisioning */
-#define CAN_DYNAMIC_NODE_ID_MIN       0x02U
-#define CAN_DYNAMIC_NODE_ID_MAX       0x7FU
 
 /* Device type IDs returned by GET_DEVICE_INFO */
 #define CAN_DEVICE_TYPE_MOTION        0x01U
