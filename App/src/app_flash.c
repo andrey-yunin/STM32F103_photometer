@@ -50,7 +50,6 @@ static void AppConfig_LoadDefaults(void)
     memset(&g_app_config, 0, sizeof(g_app_config));
 
     g_app_config.magic = APP_CONFIG_MAGIC;
-    g_app_config.version = APP_CONFIG_VERSION;
     g_app_config.performer_id = CAN_NODE_ID;
     g_app_config.checksum = AppConfig_CalculateChecksum(&g_app_config);
 }
@@ -100,12 +99,11 @@ void AppConfig_Init(void)
     }
 
     /*
-     * Load Flash configuration only when magic, version, checksum and NodeID
-     * are all valid. Any mismatch falls back to RAM defaults without writing
-     * Flash; persistent repair is explicit through F003 FLASH_COMMIT.
+     * Load Flash configuration only when magic, checksum and NodeID are all
+     * valid. Any mismatch falls back to RAM defaults without writing Flash;
+     * persistent repair is explicit through F003 FLASH_COMMIT.
      */
     if ((flash_config->magic == APP_CONFIG_MAGIC) &&
-        (flash_config->version == APP_CONFIG_VERSION) &&
         (flash_config->checksum == AppConfig_CalculateChecksum(flash_config)) &&
         AppConfig_IsValidNodeId(flash_config->performer_id)) {
         memcpy(&g_app_config, flash_config, sizeof(g_app_config));
@@ -154,7 +152,11 @@ bool AppConfig_Commit(void)
 
     g_app_config.checksum = AppConfig_CalculateChecksum(&g_app_config);
 
-    HAL_FLASH_Unlock();
+    /* Без успешной разблокировки стирание и запись запрещены. */
+    if (HAL_FLASH_Unlock() != HAL_OK) {
+        AppConfig_Unlock();
+        return false;
+    }
 
     erase.TypeErase = FLASH_TYPEERASE_PAGES;
     erase.PageAddress = APP_CONFIG_FLASH_ADDR;

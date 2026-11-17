@@ -5,9 +5,9 @@
  *      Author: andrey
  */
 
-#include "mcp41100_driver.h"
+#include "drivers/mcp41100_driver.h"
 #include "main.h"
-#include "spi_bus.h"
+#include "drivers/spi_bus.h"
 #include <stdint.h>
 #include <string.h>
 

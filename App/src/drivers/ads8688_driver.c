@@ -5,9 +5,9 @@
  *      Author: andrey
  */
 
-#include "ads8688_driver.h"
+#include "drivers/ads8688_driver.h"
 #include "main.h"
-#include "spi_bus.h"
+#include "drivers/spi_bus.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>

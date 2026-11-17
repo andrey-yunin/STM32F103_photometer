@@ -11,8 +11,8 @@
 #include "app_queues.h"
 #include "can_protocol.h"
 #include "cmsis_os.h"
-#include "mcp41100_driver.h"
-#include "ads8688_driver.h"
+#include "drivers/mcp41100_driver.h"
+#include "drivers/ads8688_driver.h"
 #include "tasks/task_watchdog.h"
 
 #include <string.h>

@@ -18,8 +18,7 @@
  * executor runtime configuration and must not be used by application code.
  */
 #define APP_CONFIG_FLASH_ADDR    0x0800FC00UL
-#define APP_CONFIG_MAGIC         0x50484F54UL  /* "PHOT" */
-#define APP_CONFIG_VERSION       0x01U
+#define APP_CONFIG_MAGIC         0x55AAEEFFUL
 
 /*
  * Persistent executor configuration.
@@ -29,9 +28,8 @@
  */
 typedef struct {
     uint32_t magic;
-    uint8_t version;
-    uint8_t performer_id;
-    uint8_t reserved[8];
+    uint8_t  performer_id;
+    uint8_t  reserved[9];
     uint16_t checksum;
 } AppConfig_t;
 

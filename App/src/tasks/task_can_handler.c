@@ -350,6 +350,82 @@ static void CAN_RecoverFromBusOff(void)
     }
 }
 
+/*
+ * Проверка кадра по транспортному профилю исполнителя
+ * (DDS-240_ECOSYSTEM_STANDARD §2.2): IDE -> RTR -> DLC -> msg_type ->
+ * src == Conductor -> dst. Разбор прекращается на первом нарушении.
+ *
+ * RTR-кадры и кадры с чужим источником отбрасываются без счётчиков:
+ * набор метрик F007 (18 полей) этим не расширяется.
+ */
+static bool CAN_IsAcceptedCommand(const CanRxFrame_t *rx_frame)
+{
+    uint8_t destination;
+    uint8_t source;
+    uint8_t node_id;
+
+    if (rx_frame == NULL) {
+        return false;
+    }
+
+    if (rx_frame->header.IDE != CAN_ID_EXT) {
+        g_can_diag.dropped_not_ext++;
+        return false;
+    }
+
+    if (rx_frame->header.RTR != CAN_RTR_DATA) {
+        return false;
+    }
+
+    if (rx_frame->header.DLC != CAN_FRAME_DLC) {
+        g_can_diag.dropped_wrong_dlc++;
+        return false;
+    }
+
+    if (CAN_GET_MSG_TYPE(rx_frame->header.ExtId) != CAN_MSG_TYPE_COMMAND) {
+        g_can_diag.dropped_wrong_type++;
+        return false;
+    }
+
+    destination = CAN_GET_DST_ADDR(rx_frame->header.ExtId);
+    source = CAN_GET_SRC_ADDR(rx_frame->header.ExtId);
+    node_id = (uint8_t)AppConfig_GetPerformerID();
+
+    if (source != CAN_ADDR_CONDUCTOR) {
+        return false;
+    }
+
+    if ((destination != node_id) && (destination != CAN_ADDR_BROADCAST)) {
+        g_can_diag.dropped_wrong_dst++;
+        return false;
+    }
+
+    return true;
+}
+
+/*
+ * Разбор принятого командного кадра.
+ *
+ * Байты 0..1 — код команды (LE), байт 2 — исполнительный target/channel id,
+ * байты 3..7 — полезная нагрузка команды.
+ */
+static void CAN_ParseCommand(const CanRxFrame_t *rx_frame,
+                             ParsedCanCommand_t *parsed_command)
+{
+    memset(parsed_command, 0, sizeof(*parsed_command));
+
+    parsed_command->cmd_code = (uint16_t)rx_frame->data[0] |
+                               ((uint16_t)rx_frame->data[1] << 8);
+    parsed_command->device_id = rx_frame->data[2];
+    parsed_command->src_addr = CAN_GET_SRC_ADDR(rx_frame->header.ExtId);
+    parsed_command->dst_addr = CAN_GET_DST_ADDR(rx_frame->header.ExtId);
+    parsed_command->data_len = 5U;
+
+    for (uint8_t i = 0U; i < parsed_command->data_len; i++) {
+        parsed_command->data[i] = rx_frame->data[3U + i];
+    }
+}
+
 void app_start_task_can_handler(void *argument)
 {
     CanRxFrame_t rx_frame;
@@ -414,56 +490,17 @@ void app_start_task_can_handler(void *argument)
                 /*
                  * Apply common executor transport drops.
                  *
-                 * Invalid transport frames are silently dropped and counted.
-                 * Dispatcher owns ACK/NACK policy, so CAN handler must not send
-                 * application responses here.
+                 * The ISR only moves raw frames into can_rx_queue; all transport
+                 * validation happens here in task context. Dispatcher owns
+                 * ACK/NACK policy, so CAN handler must not send application
+                 * responses here.
                  */
-                if (rx_frame.header.IDE != CAN_ID_EXT) {
-                    g_can_diag.dropped_not_ext++;
+                if (!CAN_IsAcceptedCommand(&rx_frame)) {
                     continue;
                 }
 
-                uint32_t can_id = rx_frame.header.ExtId;
-                uint8_t dst_addr = CAN_GET_DST_ADDR(can_id);
-                uint8_t src_addr = CAN_GET_SRC_ADDR(can_id);
-                uint8_t my_addr = (uint8_t)AppConfig_GetPerformerID();
-
-                if ((dst_addr != my_addr) &&
-                    (dst_addr != CAN_ADDR_BROADCAST)) {
-                    g_can_diag.dropped_wrong_dst++;
-                    continue;
-                }
-
-                if (CAN_GET_MSG_TYPE(can_id) != CAN_MSG_TYPE_COMMAND) {
-                    g_can_diag.dropped_wrong_type++;
-                    continue;
-                }
-
-                if (rx_frame.header.DLC != CAN_FRAME_DLC) {
-                    g_can_diag.dropped_wrong_dlc++;
-                    continue;
-                }
-
-                /*
-                 * Forward a valid command to Dispatcher.
-                 *
-                 * Payload bytes 0..1 are low-level command code, byte 2 is
-                 * executor-local target/channel id, bytes 3..7 are command
-                 * payload.
-                 */
                 ParsedCanCommand_t parsed;
-                memset(&parsed, 0, sizeof(parsed));
-
-                parsed.cmd_code = (uint16_t)rx_frame.data[0] |
-                                  ((uint16_t)rx_frame.data[1] << 8);
-                parsed.device_id = rx_frame.data[2];
-                parsed.src_addr = src_addr;
-                parsed.dst_addr = dst_addr;
-                parsed.data_len = 5U;
-
-                for (uint8_t i = 0U; i < parsed.data_len; i++) {
-                    parsed.data[i] = rx_frame.data[3U + i];
-                }
+                CAN_ParseCommand(&rx_frame, &parsed);
 
                 if (osMessageQueuePut(dispatcher_queueHandle, &parsed, 0U, 0U) == osOK) {
                     g_can_diag.rx_total++;

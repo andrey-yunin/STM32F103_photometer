@@ -5,7 +5,7 @@
  *      Author: andrey
  */
 
-#include "spi_bus.h"
+#include "drivers/spi_bus.h"
 
 #include "app_queues.h"
 #include "cmsis_os.h"
