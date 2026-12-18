@@ -63,6 +63,17 @@
 #define CAN_CMD_PHOTOMETER_SCAN             0x0401U
 #define CAN_CMD_PHOTOMETER_CALIBRATE        0x0402U
 #define CAN_CMD_PHOTOMETER_GET_WAVELENGTH   0x0403U
+#define CAN_CMD_PHOTOMETER_SCAN_CHANNELS    0x0404U
+
+/*
+ * Photometer service-plane wiper override.
+ *
+ * Not a domain command and never used by a Conductor recipe: the Conductor does
+ * not select MCP wiper codes, gain belongs to PHOTOMETER_CALIBRATE (0x0402).
+ * This lives in the 0xF4xx Photometer service namespace and exists only for the
+ * engineering/service tool while bringing a board up.
+ */
+#define CAN_CMD_SRV_PHOTOMETER_SET_GAIN     0xF401U
 
 /* Photometer executor-local channels */
 #define CAN_PHOTOMETER_CHANNEL_COUNT        8U

@@ -19,8 +19,6 @@
 #include "tasks/task_watchdog.h"
 #include <string.h>
 
-#define DISPATCHER_STATUS_METRIC_COUNT  18U
-
 #define DISPATCHER_WAIT_MS    100U
 #define DISPATCHER_RESET_TX_TIMEOUT_MS 100U
 #define DISPATCHER_UID_LEN    12U
@@ -40,7 +38,21 @@ static bool Dispatcher_IsPhotometerCommand(uint16_t cmd_code)
 {
     return (cmd_code == CAN_CMD_PHOTOMETER_SCAN) ||
             (cmd_code == CAN_CMD_PHOTOMETER_CALIBRATE) ||
-            (cmd_code == CAN_CMD_PHOTOMETER_GET_WAVELENGTH);
+            (cmd_code == CAN_CMD_PHOTOMETER_GET_WAVELENGTH) ||
+            (cmd_code == CAN_CMD_PHOTOMETER_SCAN_CHANNELS);
+}
+
+/*
+ * Photometer service-plane command that still needs the domain task.
+ *
+ * SET_GAIN writes the MCP over SPI, which is photometer hardware, so the
+ * dispatcher must not perform it inline. It is routed to the photometer task
+ * exactly like a domain command, but it lives in the 0xF4xx service namespace
+ * because it overrides the executor's own gain-calibration decision.
+ */
+static bool Dispatcher_IsPhotometerServiceCommand(uint16_t cmd_code)
+{
+    return cmd_code == CAN_CMD_SRV_PHOTOMETER_SET_GAIN;
 }
 
 static bool Dispatcher_IsZeroFilled(const uint8_t *data, uint8_t len)
@@ -109,8 +121,6 @@ static void Dispatcher_WriteLe32(uint8_t *data, uint32_t value)
 }
 
 static void Dispatcher_SendStatusMetric(uint16_t cmd_code,
-                                        uint8_t sequence_index,
-                                        bool is_last,
                                         uint16_t metric_id,
                                         uint32_t value)
 {
@@ -120,37 +130,17 @@ static void Dispatcher_SendStatusMetric(uint16_t cmd_code,
 	 * F007 GET_STATUS DATA payload:
 	 * bytes 0..1: metric_id, uint16 little-endian;
 	 * bytes 2..5: value, uint32 little-endian.
+	 *
+	 * Every metric is an independent DATA element. The common executor
+	 * contract uses the EOT marker 0x80 for each metric; metric_id carries
+	 * the ordering. An incrementing stream index makes the Conductor reject
+	 * the whole F007 response as out of sequence.
 	 */
 	data[0] = (uint8_t)(metric_id & 0xFFU);
 	data[1] = (uint8_t)((metric_id >> 8) & 0xFFU);
 	Dispatcher_WriteLe32(&data[2], value);
 
-	CAN_SendData(cmd_code,
-			Dispatcher_MakeSequence(sequence_index, is_last),
-			data,
-			sizeof(data));
-}
-
-/*
- * Send one F007 metric and advance the DATA sequence.
- *
- * F007 is the common executor/CAN health contract for all executors. Photometer
- * domain internals belong to command responses or a future service/debug API.
- */
-static void Dispatcher_SendStatusMetricNext(uint16_t cmd_code,
-		uint8_t *sequence_index,
-		uint16_t metric_id,
-		uint32_t value)
-{
-	bool is_last = ((*sequence_index + 1U) >= DISPATCHER_STATUS_METRIC_COUNT);
-
-	Dispatcher_SendStatusMetric(cmd_code,
-			*sequence_index,
-			is_last,
-			metric_id,
-			value);
-
-	(*sequence_index)++;
+	CAN_SendData(cmd_code, CAN_DATA_SEQ_EOT_MASK, data, sizeof(data));
 }
 
 static void Dispatcher_SendDeviceInfo(uint16_t cmd_code)
@@ -206,31 +196,30 @@ static void Dispatcher_SendUid(uint16_t cmd_code)
 static void Dispatcher_SendStatus(uint16_t cmd_code)
 {
 	CanDiagnostics_t diag;
-	uint8_t seq = 0U;
 
 	/*
 	 * Snapshot once so all metric DATA frames describe one diagnostics state.
 	 */
 	CAN_Diagnostics_GetSnapshot(&diag);
 
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_RX_TOTAL, diag.rx_total);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_TX_TOTAL, diag.tx_total);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_RX_QUEUE_OVERFLOW, diag.rx_queue_overflow);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_TX_QUEUE_OVERFLOW, diag.tx_queue_overflow);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_DISPATCHER_OVERFLOW, diag.dispatcher_queue_overflow);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_DROP_NOT_EXT, diag.dropped_not_ext);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_DROP_WRONG_DST, diag.dropped_wrong_dst);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_DROP_WRONG_TYPE, diag.dropped_wrong_type);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_DROP_WRONG_DLC, diag.dropped_wrong_dlc);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_TX_MAILBOX_TIMEOUT, diag.tx_mailbox_timeout);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_TX_HAL_ERROR, diag.tx_hal_error);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_ERROR_CALLBACK, diag.can_error_callback_count);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_ERROR_WARNING, diag.error_warning_count);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_ERROR_PASSIVE, diag.error_passive_count);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_BUS_OFF, diag.bus_off_count);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_LAST_HAL_ERROR, diag.last_hal_error);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_LAST_ESR, diag.last_esr);
-	Dispatcher_SendStatusMetricNext(cmd_code, &seq, CAN_STATUS_APP_QUEUE_OVERFLOW, diag.app_queue_overflow);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_RX_TOTAL, diag.rx_total);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_TX_TOTAL, diag.tx_total);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_RX_QUEUE_OVERFLOW, diag.rx_queue_overflow);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_TX_QUEUE_OVERFLOW, diag.tx_queue_overflow);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_DISPATCHER_OVERFLOW, diag.dispatcher_queue_overflow);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_DROP_NOT_EXT, diag.dropped_not_ext);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_DROP_WRONG_DST, diag.dropped_wrong_dst);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_DROP_WRONG_TYPE, diag.dropped_wrong_type);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_DROP_WRONG_DLC, diag.dropped_wrong_dlc);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_TX_MAILBOX_TIMEOUT, diag.tx_mailbox_timeout);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_TX_HAL_ERROR, diag.tx_hal_error);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_ERROR_CALLBACK, diag.can_error_callback_count);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_ERROR_WARNING, diag.error_warning_count);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_ERROR_PASSIVE, diag.error_passive_count);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_BUS_OFF, diag.bus_off_count);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_LAST_HAL_ERROR, diag.last_hal_error);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_LAST_ESR, diag.last_esr);
+	Dispatcher_SendStatusMetric(cmd_code, CAN_STATUS_APP_QUEUE_OVERFLOW, diag.app_queue_overflow);
 
 	CAN_SendDone(cmd_code, PHOTOMETER_ID_DEFAULT);
 }
@@ -380,6 +369,35 @@ static void Dispatcher_RoutePhotometerCommand(const ParsedCanCommand_t *parsed)
             }
             break;
 
+        case CAN_CMD_PHOTOMETER_SCAN_CHANNELS:
+            /*
+             * 0x0404 has no channel selector: byte 2 must be zero, otherwise
+             * the caller confused it with 0x0401. The domain task scans every
+             * supported channel except 0.
+             */
+            if (parsed->device_id != 0U) {
+                CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_PARAM);
+                return;
+            }
+            command.data_len = 0U;
+            if (!Dispatcher_IsZeroFilled(parsed->data, parsed->data_len)) {
+                CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_PARAM);
+                return;
+            }
+            break;
+
+        case CAN_CMD_SRV_PHOTOMETER_SET_GAIN:
+            command.gain_code = parsed->data[0];
+            command.data_len = 0U;
+
+            if ((parsed->data_len < 1U) ||
+                    !Dispatcher_IsZeroFilled(&parsed->data[1],
+                            (uint8_t)(parsed->data_len - 1U))) {
+                CAN_SendNack(parsed->cmd_code, CAN_ERR_INVALID_PARAM);
+                return;
+            }
+            break;
+
         default:
             CAN_SendNack(parsed->cmd_code, CAN_ERR_UNKNOWN_CMD);
             return;
@@ -449,7 +467,8 @@ void app_start_task_dispatcher(void *argument)
         /*
          * Route supported photometer low-level commands to the domain task.
          */
-        if (Dispatcher_IsPhotometerCommand(parsed.cmd_code)) {
+        if (Dispatcher_IsPhotometerCommand(parsed.cmd_code) ||
+                Dispatcher_IsPhotometerServiceCommand(parsed.cmd_code)) {
             Dispatcher_RoutePhotometerCommand(&parsed);
             continue;
         }

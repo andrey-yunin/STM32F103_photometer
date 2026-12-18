@@ -25,17 +25,18 @@ and the first implemented photometer capability command.
 | CAN transport | Bench validated |
 | Service commands `F001..F007` | Bench validated |
 | Runtime NodeID provisioning | Bench validated |
-| SPI bus infrastructure | Implemented |
-| MCP41100 driver | Implemented, hardware validation open |
-| ADS8688 driver | Skeleton/API only, readout validation open |
-| Photometer domain commands | `0x0401` production-shaped source path, `0x0403` implemented, `0x0402` terminal calibration-failed NACK |
-| SPI validation | MCU-side logic-analyzer smoke PASS; full device validation requires hardware |
+| SPI bus infrastructure | Implemented; per-device CLKPhase switching for ADS8688 (SPI mode 1) vs MCP41100 (mode 0) |
+| MCP41100 driver | Implemented, bench validated (wiper affects channel gain monotonically) |
+| ADS8688 driver | Implemented; SPI mode 1, frame parser fixed, range registers configured at startup, bench PASS |
+| Photometer domain commands | `0x0401` SCAN, `0x0403` GET_WAVELENGTH, `0x0404` SCAN_CHANNELS implemented and bench-tested; `0x0402` terminal calibration-failed NACK |
+| Photometer service command | `0xF401` SRV_SET_GAIN — engineering wiper override, RAM only |
+| SPI validation | MCU-side logic-analyzer smoke PASS; device-level chain verified on bench |
 
 Latest confirmed build:
 
 ```text
-STM32CubeIDE Debug build clean after unification steps A and B (17.11.2026).
-Size: text=40648, data=16, bss=15792.
+STM32CubeIDE Debug build after the SCAN_CHANNELS / 0xF401 contract legalization (18.12.2026).
+Size: text=42252, data=20, bss=15792. 0 errors, 0 warnings.
 ```
 
 ## Hardware Baseline
@@ -148,9 +149,27 @@ Photometer low-level commands reserved for the domain layer:
 
 | Command | Code | Current behavior |
 | --- | --- | --- |
-| `PHOTOMETER_SCAN` | `0x0401` | production-shaped source path: MCP gain apply, ADS8688 readout, one DATA + DONE on valid calibrated raw; hardware acceptance pending |
+| `PHOTOMETER_SCAN` | `0x0401` | MCP gain apply, ADS8688 readout, one DATA + DONE. Uncalibrated or out-of-window raw is reported in `scan_status`, not as a NACK; only an ADC transport/protocol failure NACKs. Bench PASS 18.12.2026 |
 | `PHOTOMETER_CALIBRATE` | `0x0402` | routed to domain backend, terminal `NACK(CAN_ERR_PHOT_CALIBRATION_FAILED)` until real calibration algorithm exists |
 | `PHOTOMETER_GET_WAVELENGTH` | `0x0403` | implemented per channel, `ACK -> DATA -> DONE` |
+| `PHOTOMETER_SCAN_CHANNELS` | `0x0404` | batch read of channels `1..7` at one optical position: ACK, one DATA per channel (`seq=0x80`, `byte 6` = applied wiper), DONE selector `0xFF`. Channel `0` is excluded only here. Bench PASS 18.12.2026 |
+
+Photometer service-plane command (not a domain command, never used by a
+Conductor recipe — see `dds240_global_config.h`):
+
+| Command | Code | Current behavior |
+| --- | --- | --- |
+| `SRV_PHOTOMETER_SET_GAIN` | `0xF401` | engineering override of the MCP41100 wiper for channel `1..7`: ACK, DONE selector = channel. RAM only, resets to `0x80`, invalidates that channel's calibration |
+
+Photometer DATA packing (six command-defined bytes):
+
+```text
+byte 0    wavelength_ch 0..7
+byte 1    scan_status
+byte 2..3 raw_adc UINT16 LE
+byte 4    applied MCP41100 wiper code 0..255
+byte 5    reserved = 0
+```
 
 Normal response pattern:
 

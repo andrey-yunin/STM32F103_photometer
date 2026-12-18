@@ -16,9 +16,12 @@
 #define ADS8688_NO_COMMAND           0x00000000UL
 #define ADS8688_FRAME_BYTE_COUNT     4U
 #define ADS8688_DUMMY_BYTE           0x00U
-#define ADS8688_RESULT_SHIFT         9U
+#define ADS8688_RESULT_SHIFT         0U
 #define ADS8688_RESULT_MASK          0x0000FFFFUL
-#define ADS8688_DEFAULT_SDO_TAIL     0x000001FFUL
+#define ADS8688_DEFAULT_SDO_UPPER    0xFFFF0000UL
+#define ADS8688_PROGRAM_REGISTER_BASE 0x05U
+#define ADS8688_PROGRAM_WRITE_BIT     0x01U
+#define ADS8688_PROGRAM_FRAME_BYTES   3U
 
 /*
  * ADS8688 manual channel select command words.
@@ -125,7 +128,8 @@ static uint32_t Ads8688_ComposeResponseFrame(
 /*
  * Extract the 16-bit conversion result from default SDO format.
  *
- * Datasheet Table 14 places the conversion result at SDO bits 24..9.
+ * Bench validation with SPI mode 1 shows the ADS8688 32-bit capture as
+ * 16 leading zero bits followed by the conversion result in bits 15..0.
  */
 static uint16_t Ads8688_ExtractRaw(uint32_t response_frame)
 {
@@ -136,12 +140,86 @@ static uint16_t Ads8688_ExtractRaw(uint32_t response_frame)
 /*
  * Validate software assumptions for the default SDO format.
  *
- * The default SDO[2:0] format pulls bits 8..0 low. If hardware later configures
- * another SDO format, this check must be updated together with the parser.
+ * The default SDO[2:0] format transmits 16 leading zero bits followed by
+ * the 16-bit conversion result. The upper half must therefore be zero.
+ * The previous low-9-bits check based on datasheet Table 14 rejected the
+ * valid bench frame 0x00008008 and produced a false protocol error.
  */
 static bool Ads8688_IsDefaultSdoFrame(uint32_t response_frame)
 {
-	return ((response_frame & ADS8688_DEFAULT_SDO_TAIL) == 0UL);
+	return ((response_frame & ADS8688_DEFAULT_SDO_UPPER) == 0UL);
+}
+
+/*
+ * Write one ADS8688 program register.
+ *
+ * The 24-SCLK frame carries a 7-bit register address in bits 15..9, a write
+ * flag in bit 8 and the data byte in bits 7..0. The final 8 clocks return the
+ * written byte on SDO. The readback is intentionally not parsed here because
+ * the manual-channel parser is specific to conversion frames.
+ */
+static Ads8688Status_t Ads8688_WriteProgramRegister(uint8_t address,
+		uint8_t data)
+{
+	uint8_t tx_frame[ADS8688_PROGRAM_FRAME_BYTES];
+	uint8_t rx_frame[ADS8688_PROGRAM_FRAME_BYTES];
+	SpiBusStatus_t spi_status;
+
+	tx_frame[0] = (uint8_t)((address << 1) | ADS8688_PROGRAM_WRITE_BIT);
+	tx_frame[1] = data;
+	tx_frame[2] = ADS8688_DUMMY_BYTE;
+
+	spi_status = SpiBus_TransmitReceive(SPI_BUS_DEVICE_ADC,
+			tx_frame,
+			rx_frame,
+			(uint16_t)ADS8688_PROGRAM_FRAME_BYTES,
+			ADS8688_SPI_TIMEOUT_MS);
+
+	if (spi_status != SPI_BUS_OK) {
+		Ads8688_RecordStatus(ADS8688_TRANSPORT_ERROR,
+				(uint32_t)spi_status);
+		return ADS8688_TRANSPORT_ERROR;
+	}
+
+	Ads8688_RecordStatus(ADS8688_OK, (uint32_t)spi_status);
+	return ADS8688_OK;
+}
+
+/*
+ * Configure the same input range on all eight ADS8688 channels.
+ *
+ * Only range codes documented in datasheet Table 3 are accepted. A partial
+ * failure is reported to the caller; the photometer startup path treats it as
+ * an ADC fault and blocks SCAN until the next reset.
+ */
+Ads8688Status_t Ads8688_SetRangeAll(uint8_t range_code)
+{
+	Ads8688Status_t status;
+	uint8_t channel;
+
+	switch (range_code) {
+	case 0x00U: /* +/-2.5 x VREF, +/-10.24 V */
+	case 0x01U: /* +/-1.25 x VREF, +/-5.12 V */
+	case 0x02U: /* +/-0.625 x VREF, +/-2.56 V */
+	case 0x05U: /* 0 .. 2.5 x VREF, 0..10.24 V */
+	case 0x06U: /* 0 .. 1.25 x VREF, 0..5.12 V */
+		break;
+
+	default:
+		Ads8688_RecordStatus(ADS8688_INVALID_ARG, ADS8688_NO_SPI_STATUS);
+		return ADS8688_INVALID_ARG;
+	}
+
+	for (channel = 0U; channel < ADS8688_CHANNEL_COUNT; channel++) {
+		status = Ads8688_WriteProgramRegister(
+				(uint8_t)(ADS8688_PROGRAM_REGISTER_BASE + channel),
+				range_code);
+		if (status != ADS8688_OK) {
+			return status;
+		}
+	}
+
+	return ADS8688_OK;
 }
 
 /*
@@ -260,10 +338,10 @@ Ads8688Status_t Ads8688_ReadChannel(Ads8688Channel_t channel, uint16_t *raw)
 	}
 
 	/*
-	 * Parse and check the default SDO frame format.
+	 * Parse and check the ADS8688 data frame.
 	 *
-	 * This software check follows the datasheet bit layout. The actual SCLK
-	 * phase, MISO timing and 32-SCLK framing still require bench validation.
+	 * The 32-SCLK capture in SPI mode 1 carries 16 leading zero bits followed
+	 * by the 16-bit conversion result, so the upper half must be zero.
 	 */
 	response_frame = Ads8688_ComposeResponseFrame(rx_data_frame);
 	raw_value = Ads8688_ExtractRaw(response_frame);

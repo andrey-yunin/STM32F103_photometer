@@ -14,6 +14,15 @@
 #define ADS8688_SPI_TIMEOUT_MS       10U
 
 /*
+ * ADS8688 RANGE_CHn[3:0] values used by the photometer.
+ *
+ * 0x00 is the factory default bipolar +/-10.24 V range. 0x06 is the unipolar
+ * 0..5.12 V range that matches the 0..5 V analog front end.
+ */
+#define ADS8688_RANGE_BIPOLAR_10V24  0x00U
+#define ADS8688_RANGE_UNIPOLAR_5V12  0x06U
+
+/*
  * Physical ADS8688 input channels.
  *
  * Wavelength meaning is owned by the photometer domain layer.
@@ -76,6 +85,15 @@ typedef struct {
  * photometer domain module.
  */
 Ads8688Status_t Ads8688_ReadChannel(Ads8688Channel_t channel, uint16_t *raw);
+
+/*
+ * Configure the same input range on all eight ADS8688 channels.
+ *
+ * range_code is the RANGE_CHn[3:0] value from datasheet Table 3. The call
+ * writes the per-channel program registers through the SPI bus and returns
+ * ADS8688_OK only if all eight writes complete.
+ */
+Ads8688Status_t Ads8688_SetRangeAll(uint8_t range_code);
 
 /*
  * Copy current driver diagnostics into caller-provided storage.
